@@ -172,11 +172,23 @@ function Get-RemoteText([string]$url) {
 }
 
 function Get-RemoteFile([string]$url, [string]$dest) {
-    Invoke-WebRequest -Uri $url -Headers (Get-RequestHeaders) -OutFile $dest -UseBasicParsing -TimeoutSec 60 | Out-Null
-    if (-not (Test-Path -LiteralPath $dest)) { throw ('download produced no file: ' + $url) }
-    $len = (Get-Item -LiteralPath $dest).Length
-    if ($len -eq 0) { throw ('download produced an empty file: ' + $url) }
-    return $len
+    # GitHub's raw endpoint drops connections under load. One dropped request used to
+    # abort a whole 40-file batch, so retry a couple of times before giving up; the
+    # retry is bounded and the error is reported per file.
+    $attempt = 0
+    while ($true) {
+        $attempt++
+        try {
+            Invoke-WebRequest -Uri $url -Headers (Get-RequestHeaders) -OutFile $dest -UseBasicParsing -TimeoutSec 60 | Out-Null
+            if (-not (Test-Path -LiteralPath $dest)) { throw ('download produced no file: ' + $url) }
+            $len = (Get-Item -LiteralPath $dest).Length
+            if ($len -eq 0) { throw ('download produced an empty file: ' + $url) }
+            return $len
+        } catch {
+            if ($attempt -ge 3) { throw }
+            Start-Sleep -Milliseconds (500 * $attempt)
+        }
+    }
 }
 
 function Get-Sha256([string]$p) {
@@ -315,7 +327,7 @@ if ($remoteManifest) {
     } elseif ($vsLocal -gt 0) {
         $report.verdict = ('update available: {0} -> {1}' -f $localVersion, $report.target_version)
     } elseif ($report.changed.Count -gt 0 -or $report.missing_local.Count -gt 0) {
-        $report.verdict = 'same version upstream but files differ: upstream was edited without a version bump, needs -Force'
+        $report.verdict = 'same version upstream but files differ: either upstream was edited without a version bump (then -Force applies it), or this copy is newer than what was actually uploaded (then upload the missing files instead)'
     } else {
         $report.verdict = 'in step: same version, same files'
     }
@@ -373,12 +385,21 @@ if ($Apply) {
                 $stagePath = Assert-Inside $full (Join-Path $stageRoot $rel)
                 $dir = Split-Path -Parent $stagePath
                 if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-                Get-RemoteFile ($rawBase + $p) $stagePath | Out-Null
+                try {
+                    Get-RemoteFile ($rawBase + $p) $stagePath | Out-Null
+                } catch {
+                    throw ('download failed for ' + $p + ': ' + $_.Exception.Message + ' (nothing was written)')
+                }
                 $want = ''
                 if ($remoteMap.ContainsKey($p)) { $want = [string]$remoteMap[$p].sha256 }
                 if ($want) {
                     $got = Get-Sha256 $stagePath
-                    if ($got -ne $want) { throw ('downloaded file does not match the manifest hash: ' + $p) }
+                    if ($got -ne $want) {
+                        # Seen in practice: the publisher uploads the manifest from a newer
+                        # working tree than the files themselves, so the branch disagrees
+                        # with its own manifest. Nothing is written at this point.
+                        throw ('upstream is inconsistent: assets/install-manifest.json and the file it describes disagree (' + $p + '); nothing was written. That is a partial or out-of-order upload -- re-upload the file, then run again.')
+                    }
                 }
                 $staged.Add([pscustomobject]@{ path = $p; stage = $stagePath; dest = (Assert-Inside $full (Join-Path $full $rel)); existed = (Test-Path -LiteralPath (Assert-Inside $full (Join-Path $full $rel))) })
             }

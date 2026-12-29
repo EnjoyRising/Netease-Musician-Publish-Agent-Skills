@@ -1165,6 +1165,8 @@ Check 'overwritten files are backed up first' ($updTxt -match "'cache\\update'")
 Check 'everything is downloaded before anything is written' ($updTxt -match 'fetch everything first') 'a half-downloaded batch could start writing'
 Check 'deletion needs -Prune' ((($updTxt -match '\$toPrune = if \(\$Prune\)') -and ($updTxt -match 'only -Prune removes them'))) 'upstream deletions would vanish local files silently'
 Check 'no zip is unpacked' (-not ($updTxt -match 'Expand-Archive|System\.IO\.Compression')) 'per-file fetch is what makes "only the changed files" true'
+Check 'an inconsistent upstream is named, not guessed' ($updTxt -match 'upstream is inconsistent') 'a hash mismatch would read as a network problem or a local one'
+Check 'the same-version verdict names both causes' (($updTxt -match 'without a version bump') -and ($updTxt -match 'out-of-order upload')) 'the agent would apply -Force when the real problem is a half-finished upload'
 $manTxt = [System.IO.File]::ReadAllText((Join-Path $repo 'scripts\install-manifest.ps1'), [System.Text.Encoding]::UTF8)
 Check 'the manifest records a hash per file' ($manTxt -match 'sha256') 'bytes alone cannot see a same-size edit'
 $manJson = Get-Content -LiteralPath (Join-Path $repo 'assets\install-manifest.json') -Raw -Encoding utf8 | ConvertFrom-Json
