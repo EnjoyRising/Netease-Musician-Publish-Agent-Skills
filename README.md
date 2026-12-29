@@ -15,6 +15,8 @@
 
 ---
 
+<img width="1920" height="720" alt="Netease-Musician-Publish_LOGO_1920x720_透明底" src="https://github.com/user-attachments/assets/368b585a-2573-4c69-a0a3-23f61e54ce8c" />
+
 ## 这是什么
 
 一套「文档 + PowerShell 脚本」的 Agent 技能包：让 AI 助手在你的**真实音乐人账号**上，按**你的口径**把音轨发上线——填表、分批上传、QC 复核、签约提交、打包归档。
