@@ -1,0 +1,161 @@
+{
+  "_comment": "Platform form values captured from the upload page. UTF-8 data, read by scripts; scripts themselves stay pure ASCII.",
+  "captured": "2026-12-29",
+  "source": "手抄自网易云音乐人后台上传页（单曲表单），闭集以页面实际可见项为准",
+  "fields": {
+    "language": {
+      "label": "语种",
+      "closed": false,
+      "values": ["国语"],
+      "aliases": {
+        "华语": "国语",
+        "普通话": "国语",
+        "中文": "国语",
+        "Mandarin": "国语",
+        "Chinese": "国语"
+      },
+      "note": "平台写「国语」，不是「华语」。其余语种未逐一枚举；写别的语种前先在页面上确认，别照别人的配置抄"
+    },
+    "genre": {
+      "label": "曲风",
+      "closed": false,
+      "max_select": 2,
+      "values": ["流行 Pop", "民谣", "电子 Electronic"],
+      "aliases": {
+        "流行": "流行 Pop",
+        "pop": "流行 Pop",
+        "folk": "民谣"
+      },
+      "note": "选项显示为「中文名 + 英文名」，配置里要写全。只枚举了实测点过的两项；可用最近使用胶囊，胶囊里没有就展开网格按文本节点点"
+    },
+    "mood": {
+      "label": "情绪",
+      "closed": true,
+      "values": [
+        "狂欢",
+        "热血励志",
+        "活力",
+        "欢快",
+        "甜蜜",
+        "自信",
+        "浪漫",
+        "放松",
+        "治愈",
+        "思念",
+        "平静",
+        "孤独",
+        "悲伤",
+        "苦情",
+        "抑郁"
+      ],
+      "aliases": {},
+      "max_select": 3,
+      "note": "闭集，15 项，最多选 3 个。像「怀旧」这种表里没有的词填不进去；页面上只能多选，别自造词"
+    },
+    "scene": {
+      "label": "场景",
+      "closed": true,
+      "values": [
+        "学习",
+        "约会",
+        "夜晚",
+        "工作",
+        "KTV",
+        "助眠",
+        "小酒馆",
+        "运动",
+        "驾车",
+        "游戏直播",
+        "清晨"
+      ],
+      "aliases": {
+        "深夜": "夜晚",
+        "通勤": "驾车",
+        "开车": "驾车",
+        "开车通勤": "驾车"
+      },
+      "max_select": 3,
+      "note": "闭集，11 项，最多选 3 个。「深夜」要落「夜晚」，「通勤」要落「驾车」——这两个词是最常见的踩空点"
+    },
+    "license": {
+      "label": "授权类型",
+      "closed": false,
+      "values": ["独家授权", "非独家永久授权"],
+      "aliases": {
+        "独家": "独家授权",
+        "非独家": "非独家永久授权",
+        "非独家授权": "非独家永久授权",
+        "exclusive": "独家授权",
+        "nonexclusive": "非独家永久授权"
+      },
+      "note": "签约页是两张卡：默认停在「独家（3 年）」，另一张是「非独家永久」。卡上的完整名要按这里写"
+    },
+    "ai_tool": {
+      "label": "AI 工具",
+      "closed": false,
+      "values": ["Suno", "其他"],
+      "aliases": {},
+      "default_selected": "last used tool",
+      "choice_order": ["current", "<platform tools, in dropdown order>", "other"],
+      "note": "问的是「标不标 AI 作品 + 标的话用哪个工具」，不是「不标 AI 用哪个工具」。选项顺序固定三段：1 先给「当前用的工具」（这轮实际生成它的那一个，Agent 从上下文就知道，作为第一项）；2 其余按平台下拉里展示的 AI 工具逐个列出；3 最后一项是「其他」→ 自定义自由文本。页面预选的第一项只是上次用过的默认值，不是答案；实测共 10 项、无「豆包」，默认可见 6 项"
+    },
+    "song_type": {
+      "label": "歌曲类型",
+      "closed": false,
+      "values": [],
+      "aliases": {},
+      "note": "未取证：不在闭集里就别猜，按页面默认走，提交前复述给用户确认"
+    },
+    "version": {
+      "label": "歌曲版本",
+      "closed": false,
+      "values": [],
+      "aliases": {},
+      "note": "未取证：原版／伴奏／其他，按页面默认走，提交前复述给用户确认"
+    }
+  },
+  "optional_fields": {
+    "producer_note": {
+      "label": "主创说",
+      "type": "text",
+      "modes": ["ai", "custom", "blank"],
+      "note": "自由文本，推荐填。ai 表示 Agent 起草、用户过一眼再填"
+    },
+    "alias": {
+      "label": "别名",
+      "type": "text",
+      "modes": ["ai", "custom", "blank"],
+      "note": "只影响检索展示"
+    },
+    "instrumental_upload": {
+      "label": "伴奏上传",
+      "type": "file",
+      "modes": ["custom", "blank"],
+      "note": "必须是真实音频文件，Agent 不能生成或代填"
+    },
+    "originality_proof": {
+      "label": "原创证明",
+      "type": "file",
+      "modes": ["custom", "blank"],
+      "note": "需要用户提供的截图/工程文件；被以他人版权内容拒审后才补"
+    },
+    "material": {
+      "label": "素材",
+      "type": "file",
+      "modes": ["custom", "blank"],
+      "note": "图片或文本素材，需用户提供"
+    },
+    "campaign": {
+      "label": "活动",
+      "type": "choice",
+      "modes": ["custom", "blank"],
+      "note": "投活动后活动期间作品不可编辑，属于用户决策，Agent 不代选"
+    },
+    "related_beat": {
+      "label": "关联 Beat",
+      "type": "choice",
+      "modes": ["custom", "blank"],
+      "note": "关联他人 Beat 会引入授权审核，属于用户决策"
+    }
+  }
+}

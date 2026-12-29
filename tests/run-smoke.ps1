@@ -1,0 +1,1017 @@
+#requires -Version 7.0
+<#
+.SYNOPSIS
+    One-command proof that the scripts in this repo still work.
+
+.DESCRIPTION
+    Builds a throwaway fixture in %TEMP%, then asserts the behaviour the docs promise:
+
+      manifest   : exit 0, one row per track, manifest.json parses, default -OutDir
+                   stays inside -Root (never the current working directory)
+      guard      : exit 2 when a track folder has no wav
+      package    : exit 0, VERIFY: PASSED, zip built, process dirs excluded,
+                   delete gate open on pass and closed on failure
+      cache      : staging and verify extracts land in the skill cache folder,
+                   not in %TEMP%
+
+    No real audio, no network, no writes outside %TEMP% and the skill cache.
+    Exit code 0 = all green.
+
+.PARAMETER Keep
+    Keep the fixture directory for inspection instead of deleting it.
+
+.EXAMPLE
+    pwsh ./tests/run-smoke.ps1
+#>
+param(
+    [switch]$Keep
+)
+
+$ErrorActionPreference = 'Stop'
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$repo = Split-Path -Parent $here
+$scripts = Join-Path $repo 'scripts'
+
+$pass = 0
+$fail = 0
+function Check([string]$name, [bool]$ok, [string]$detail) {
+    if ($ok) { $script:pass++; Write-Output ("PASS  {0}" -f $name) }
+    else { $script:fail++; Write-Output ("FAIL  {0}  {1}" -f $name, $detail) }
+}
+
+$root = Join-Path ([System.IO.Path]::GetTempPath()) 'ncm-smoke-test'
+if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+$relDir = & (Join-Path $here 'make-fixture.ps1') -Root $root -Release 'SmokeEP' -Tracks 3 -Quiet
+$relDir = ($relDir | Select-Object -Last 1)
+$tracksDir = Join-Path $relDir 'tracks'
+
+Write-Output '--- 1. build-manifest: happy path ---'
+& (Join-Path $scripts 'build-manifest.ps1') -Root $tracksDir -OutDir $relDir -ExpectedLyricLines 4 -Quiet | Out-Null
+Check 'build-manifest exits 0' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+$csv = Join-Path $relDir 'manifest.csv'
+$json = Join-Path $relDir 'manifest.json'
+Check 'manifest.csv written' (Test-Path -LiteralPath $csv) 'missing manifest.csv'
+$rows = @(Import-Csv -LiteralPath $csv)
+Check 'manifest.csv has 3 rows' ($rows.Count -eq 3) "rows=$($rows.Count)"
+Check 'wav and txt paired' (($rows | Where-Object { $_.HasWav -eq 'True' }).Count -eq 3) 'HasWav not all True'
+$jsonOk = $false
+try { $null = Get-Content -LiteralPath $json -Raw | ConvertFrom-Json; $jsonOk = $true } catch { }
+Check 'manifest.json parses' $jsonOk 'invalid JSON'
+
+Write-Output '--- 2. build-manifest: default -OutDir must not use the CWD ---'
+$cwdBefore = @(Get-ChildItem -LiteralPath (Get-Location).Path -Filter 'manifest.csv' -File -ErrorAction SilentlyContinue).Count
+& (Join-Path $scripts 'build-manifest.ps1') -Root $tracksDir -Quiet | Out-Null
+$cwdAfter = @(Get-ChildItem -LiteralPath (Get-Location).Path -Filter 'manifest.csv' -File -ErrorAction SilentlyContinue).Count
+Check 'default -OutDir writes into -Root' (Test-Path -LiteralPath (Join-Path $tracksDir 'manifest.csv')) 'no manifest.csv in -Root'
+Check 'default -OutDir leaves the CWD alone' ($cwdAfter -eq $cwdBefore) 'manifest.csv appeared in the working directory'
+Remove-Item -LiteralPath (Join-Path $tracksDir 'manifest.csv') -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath (Join-Path $tracksDir 'manifest.json') -Force -ErrorAction SilentlyContinue
+
+Write-Output '--- 3. build-manifest: missing wav must fail ---'
+$ghost = Join-Path $tracksDir 'Ghost'
+New-Item -ItemType Directory -Path $ghost -Force | Out-Null
+$lyric = "Title: Ghost`nBPM: 90`nInstrument: piano`nMood: calm`n`nline one`nline two"
+[System.IO.File]::WriteAllText((Join-Path $ghost 'Ghost.txt'), $lyric, (New-Object System.Text.UTF8Encoding($false)))
+& (Join-Path $scripts 'build-manifest.ps1') -Root $tracksDir -OutDir $relDir -Quiet | Out-Null
+Check 'build-manifest exits 2 on missing wav' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+Remove-Item -LiteralPath $ghost -Recurse -Force
+
+Write-Output '--- 4. package-release: zip is the only format ---'
+$rootd = Join-Path $root 'defaultfmt'
+$reld = & (Join-Path $here 'make-fixture.ps1') -Root $rootd -Release 'DefaultEP' -Tracks 2 -Quiet
+$reld = ($reld | Select-Object -Last 1)
+$outd = & (Join-Path $scripts 'package-release.ps1') -SourceDir $reld 2>&1
+Check 'package exits 0' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+Check 'package reports zip' ((($outd -join "`n") -match 'mode      : zip')) 'no zip mode line'
+Check 'package writes a .zip archive' (Test-Path -LiteralPath (Join-Path $rootd 'DefaultEP.zip')) 'no DefaultEP.zip'
+Check 'package writes nothing else' (-not (Test-Path -LiteralPath (Join-Path $rootd 'DefaultEP.7z'))) 'a second archive format appeared'
+Check 'package verify passed' ((($outd -join "`n") -match 'VERIFY: PASSED')) 'no VERIFY: PASSED line'
+
+Write-Output '--- 5. package-release: archive contents ---'
+$outs = & (Join-Path $scripts 'package-release.ps1') -SourceDir $relDir 2>&1
+Check 'contents run exits 0' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+$zip = Join-Path $root 'SmokeEP.zip'
+Check 'archive created' (Test-Path -LiteralPath $zip) "missing $zip"
+try { Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue } catch { }
+$za = [System.IO.Compression.ZipFile]::OpenRead($zip)
+try { $entries = @($za.Entries | ForEach-Object { $_.FullName }) } finally { $za.Dispose() }
+Check 'archive has 3 wav' (@($entries | Where-Object { $_ -like '*.wav' }).Count -eq 3) 'wav count wrong'
+Check 'archive has 3 txt' (@($entries | Where-Object { $_ -like '*.txt' }).Count -eq 3) 'txt count wrong'
+Check 'archive has 1 image' (@($entries | Where-Object { $_ -match '\.(jpg|jpeg|png)$' }).Count -eq 1) 'img count wrong'
+Check 'archive excludes _raw' (@($entries | Where-Object { $_ -match '_raw' }).Count -eq 0) 'found _raw entry'
+Check 'archive excludes _batch-01' (@($entries | Where-Object { $_ -match '_batch-01' }).Count -eq 0) 'found _batch-01 entry'
+
+Write-Output '--- 6. package-release: delete gate open on pass ---'
+$root2 = Join-Path $root 'gate'
+$rel2 = & (Join-Path $here 'make-fixture.ps1') -Root $root2 -Release 'GateEP' -Tracks 2 -Quiet
+$rel2 = ($rel2 | Select-Object -Last 1)
+& (Join-Path $scripts 'package-release.ps1') -SourceDir $rel2 -DeleteSource 2>&1 | Out-Null
+Check 'gate: exit 0' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+Check 'gate: source removed after pass' (-not (Test-Path -LiteralPath $rel2)) 'source still exists'
+
+Write-Output '--- 7. package-release: delete gate closed on failure ---'
+$root3 = Join-Path $root 'gatefail'
+$rel3 = & (Join-Path $here 'make-fixture.ps1') -Root $root3 -Release 'GateFailEP' -Tracks 2 -Quiet
+$rel3 = ($rel3 | Select-Object -Last 1)
+& (Join-Path $scripts 'package-release.ps1') -SourceDir $rel3 -SampleEntry 'does-not-exist.wav' -DeleteSource 2>&1 | Out-Null
+Check 'gate: exit 1 on failed check' ($LASTEXITCODE -eq 1) "exit=$LASTEXITCODE"
+Check 'gate: source kept after failure' (Test-Path -LiteralPath $rel3) 'source was deleted on failure'
+
+Write-Output '--- 8. cache folder: scratch stays in the skill, not in %TEMP% ---'
+$skillCache = Join-Path $repo 'cache'
+Check 'cache folder exists after packaging' (Test-Path -LiteralPath $skillCache) 'no cache folder in the skill'
+Check 'no staging folder left behind' (@(Get-ChildItem -LiteralPath $skillCache -Directory -Filter 'pack-*' -ErrorAction SilentlyContinue).Count -eq 0) 'a pack-* folder was left behind'
+Check 'no verify copy left behind' (@(Get-ChildItem -LiteralPath $skillCache -Directory -Filter 'verify-*' -ErrorAction SilentlyContinue).Count -eq 0) 'a verify-* folder was left behind'
+$altCache = Join-Path $root 'altcache'
+$rootc = Join-Path $root 'cacheep'
+$relc = & (Join-Path $here 'make-fixture.ps1') -Root $rootc -Release 'CacheEP' -Tracks 1 -Quiet
+$relc = ($relc | Select-Object -Last 1)
+$outc = & (Join-Path $scripts 'package-release.ps1') -SourceDir $relc -CacheDir $altCache 2>&1
+Check 'a custom cache folder is honoured' (($LASTEXITCODE -eq 0) -and (Test-Path -LiteralPath $altCache) -and (($outc -join "`n") -match ('cache     : ' + [regex]::Escape($altCache)))) 'custom cache not used'
+Check 'a custom cache folder is emptied again' (@(Get-ChildItem -LiteralPath $altCache -Force -ErrorAction SilentlyContinue).Count -eq 0) 'leftovers in the custom cache'
+Write-Output '--- 9. check-config: placeholders, platform wording, lyric lines ---'
+$sampleCfg = Join-Path $repo 'examples\release.config.sample.json'
+& (Join-Path $scripts 'check-config.ps1') -Config $sampleCfg | Out-Null
+Check 'check-config exits 2 on the placeholder sample' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+
+$cfgDir = Join-Path $root 'cfg'
+New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+function Write-JsonFile([string]$p, [string]$text) { [System.IO.File]::WriteAllText($p, $text, $utf8NoBom) }
+
+# Fixtures speak the platform's real words, taken from the shipped table, so a wording
+# regression cannot pass the suite. Non-ASCII stays out of this file.
+$enumFile = Join-Path $repo 'assets\platform-enums.json'
+Check 'platform-enums.json exists' (Test-Path -LiteralPath $enumFile) 'missing platform-enums.json'
+$enumTbl = [System.IO.File]::ReadAllText($enumFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+$langOk    = [string]$enumTbl.fields.language.values[0]
+$genreOk   = [string]$enumTbl.fields.genre.values[0]
+$licOk     = [string]$enumTbl.fields.license.values[1]
+$moodOk    = [string]$enumTbl.fields.mood.values[8]
+$sceneOk   = [string]$enumTbl.fields.scene.values[2]
+$langAlias = [string]@($enumTbl.fields.language.aliases.PSObject.Properties.Name)[0]
+$moodCount = @($enumTbl.fields.mood.values).Count
+$sceneCount = @($enumTbl.fields.scene.values).Count
+Check 'mood enum holds 15 closed values' ($moodCount -eq 15) "count=$moodCount"
+Check 'scene enum holds 11 closed values' ($sceneCount -eq 11) "count=$sceneCount"
+
+$lyrPath = Join-Path $cfgDir 'lyr.txt'
+Write-JsonFile $lyrPath "h`r`n`r`n1`r`n2`r`n3`r`n4"
+
+function New-Track([string]$title, [string]$mood, [string]$scene, [string]$lyricsPath) {
+    $o = [ordered]@{ title = $title; mood = @($mood); scene = @($scene) }
+    if ($lyricsPath) { $o['lyrics'] = $lyricsPath }
+    return $o
+}
+function New-Cfg([string]$name, [hashtable]$overDefaults, [object[]]$cfgTracks, [string]$unit, [hashtable]$overAccount) {
+    $d = [ordered]@{
+        language = $langOk; genre = $genreOk; ai_work = $true; ai_tool = 'Suno'
+        song_type = 'original'; version = 'studio'; publish_timing = 'now'
+        license = $licOk; expected_lyric_lines = 4
+    }
+    foreach ($k in $overDefaults.Keys) { $d[$k] = $overDefaults[$k] }
+    $acct = [ordered]@{ verified = $true; ai_agreement_accepted = $true }
+    if ($overAccount) { foreach ($k in $overAccount.Keys) { $acct[$k] = $overAccount[$k] } }
+    $obj = [ordered]@{
+        artist = 'Tester'
+        account = $acct
+        defaults = $d
+        release = [ordered]@{ unit = $unit; name = 'SmokeEP'; cover = 'cover.jpg'; schedule = 'once'; batch_size = 3 }
+        tracks = $cfgTracks
+        notes_template = 'note'
+    }
+    $p = Join-Path $cfgDir $name
+    Write-JsonFile $p ($obj | ConvertTo-Json -Depth 8)
+    return $p
+}
+
+$goodCfgPath = New-Cfg 'good.json' @{} @(
+    (New-Track 'Track01' $moodOk $sceneOk $lyrPath),
+    (New-Track 'Track02' $moodOk $sceneOk ''),
+    (New-Track 'Track03' $moodOk $sceneOk '')
+) 'ep'
+& (Join-Path $scripts 'check-config.ps1') -Config $goodCfgPath | Out-Null
+Check 'check-config exits 0 on a filled config' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+
+# The label is the user's call. Not tagging AI must stay a first-class path, so a
+# non-AI config has to pass even when the account never accepted the AI agreement.
+$nonAiCfgPath = New-Cfg 'non-ai.json' @{ ai_work = $false; ai_tool = '' } @(
+    (New-Track 'Track01' $moodOk $sceneOk $lyrPath)
+) 'single' @{ ai_agreement_accepted = $false }
+$nonAiOut = & (Join-Path $scripts 'check-config.ps1') -Config $nonAiCfgPath 2>&1
+Check 'check-config exits 0 on a non-AI config with no AI agreement' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+Check 'check-config says the AI agreement is not involved' (($nonAiOut -join "`n") -match 'AI agreement is not involved') 'no not-involved line'
+
+$noAgreeCfgPath = New-Cfg 'ai-no-agreement.json' @{} @(
+    (New-Track 'Track01' $moodOk $sceneOk $lyrPath)
+) 'single' @{ ai_agreement_accepted = $false }
+$noAgreeOut = & (Join-Path $scripts 'check-config.ps1') -Config $noAgreeCfgPath 2>&1
+Check 'check-config exits 2 on ai_work=true without the AI agreement' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+Check 'check-config offers both ways out of that conflict' (($noAgreeOut -join "`n") -match 'accept it or publish as non-AI') 'no conflict hint'
+
+$staleToolCfgPath = New-Cfg 'non-ai-with-tool.json' @{ ai_work = $false; ai_tool = 'Suno' } @(
+    (New-Track 'Track01' $moodOk $sceneOk $lyrPath)
+) 'single' @{ ai_agreement_accepted = $false }
+$staleToolOut = & (Join-Path $scripts 'check-config.ps1') -Config $staleToolCfgPath 2>&1
+Check 'check-config warns when a non-AI config still names a tool' (($staleToolOut -join "`n") -match 'non-AI releases must leave it empty') 'no stale-tool warning'
+Check 'check-config still exits 0 on that warning' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+
+$singleCfgPath = New-Cfg 'single-two-tracks.json' @{} @(
+    (New-Track 'Track01' $moodOk $sceneOk ''),
+    (New-Track 'Track02' $moodOk $sceneOk '')
+) 'single'
+& (Join-Path $scripts 'check-config.ps1') -Config $singleCfgPath | Out-Null
+Check 'check-config exits 2 when single holds 2 tracks' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+
+$brokenCfgPath = Join-Path $cfgDir 'broken.json'
+Write-JsonFile $brokenCfgPath '{"artist":"Tester"'
+& (Join-Path $scripts 'check-config.ps1') -Config $brokenCfgPath | Out-Null
+Check 'check-config exits 2 on invalid JSON' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+
+$aliasCfgPath = New-Cfg 'alias.json' @{ language = $langAlias } @(
+    (New-Track 'Track01' $moodOk $sceneOk '')
+) 'single'
+$aliasOut = & (Join-Path $scripts 'check-config.ps1') -Config $aliasCfgPath 2>&1
+Check 'check-config exits 2 on a known alias wording' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+Check 'check-config names the platform wording' (($aliasOut -join "`n") -match 'platform wording is') 'no alias hint'
+
+$moodCfgPath = New-Cfg 'closed-mood.json' @{ expected_lyric_lines = 0 } @(
+    (New-Track 'Track01' 'not-a-platform-mood' $sceneOk '')
+) 'single'
+& (Join-Path $scripts 'check-config.ps1') -Config $moodCfgPath | Out-Null
+Check 'check-config exits 2 on a value outside a closed set' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+
+$lineCfgPath = New-Cfg 'line-count.json' @{ expected_lyric_lines = 5 } @(
+    (New-Track 'Track01' $moodOk $sceneOk $lyrPath)
+) 'single'
+$lineOut = & (Join-Path $scripts 'check-config.ps1') -Config $lineCfgPath 2>&1
+Check 'check-config exits 2 when txt lines != expected' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+Check 'check-config reports the real line count' (($lineOut -join "`n") -match 'txt has 4 lyric line') 'no line-count line'
+
+Write-Output '--- 10. build-manifest -Config: promised track must exist ---'
+& (Join-Path $scripts 'build-manifest.ps1') -Root $tracksDir -OutDir $relDir -Config $goodCfgPath -Quiet | Out-Null
+Check 'build-manifest -Config exits 0 when titles match' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+
+$missingCfgPath = New-Cfg 'missing-track.json' @{} @(
+    (New-Track 'Track01' $moodOk $sceneOk ''),
+    (New-Track 'Track09' $moodOk $sceneOk '')
+) 'ep'
+& (Join-Path $scripts 'build-manifest.ps1') -Root $tracksDir -OutDir $relDir -Config $missingCfgPath -Quiet | Out-Null
+Check 'build-manifest -Config exits 2 when a promised track is absent' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+
+Write-Output '--- 11. diff-form: form dump vs config ---'
+$dumpGood = Join-Path $cfgDir 'dump-good.json'
+$dumpGoodObj = [ordered]@{
+    release  = 'SmokeEP'
+    saved_at = '2026-01-01T00:00:00'
+    fields   = [ordered]@{
+        language = $langOk; genre = $genreOk; ai_work = $true; ai_tool = 'Suno'
+        song_type = 'original'; version = 'studio'; license = $licOk
+    }
+    tracks   = @(
+        [ordered]@{ title = 'Track01'; lyric_lines = 4 },
+        [ordered]@{ title = 'Track02'; lyric_lines = 4 },
+        [ordered]@{ title = 'Track03'; lyric_lines = 4 }
+    )
+}
+Write-JsonFile $dumpGood ($dumpGoodObj | ConvertTo-Json -Depth 6)
+& (Join-Path $scripts 'diff-form.ps1') -Dump $dumpGood -Config $goodCfgPath -Manifest $csv | Out-Null
+Check 'diff-form exits 0 when the form matches' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+
+$dumpBad = Join-Path $cfgDir 'dump-bad.json'
+$dumpBadObj = [ordered]@{
+    release = 'SmokeEP'
+    fields  = [ordered]@{
+        language = 'en'; genre = $genreOk; ai_work = $false; ai_tool = ''
+        song_type = 'original'; version = 'demo'; license = 'nonexclusive'
+    }
+    tracks  = @(
+        [ordered]@{ title = 'Track01'; lyric_lines = 9 },
+        [ordered]@{ title = 'Track09'; lyric_lines = 4 }
+    )
+}
+Write-JsonFile $dumpBad ($dumpBadObj | ConvertTo-Json -Depth 6)
+$diffOut = & (Join-Path $scripts 'diff-form.ps1') -Dump $dumpBad -Config $goodCfgPath -Manifest $csv 2>&1
+Check 'diff-form exits 1 on differences' ($LASTEXITCODE -eq 1) "exit=$LASTEXITCODE"
+$diffText = $diffOut -join "`n"
+Check 'diff-form reports a field mismatch' ($diffText -match 'MISMATCH\s+language') 'no MISMATCH language line'
+Check 'diff-form reports a missing track' ($diffText -match 'MISSING\s+track\s+Track02') 'no MISSING Track02 line'
+Check 'diff-form reports an extra track' ($diffText -match 'EXTRA\s+track\s+Track09') 'no EXTRA Track09 line'
+Check 'diff-form compares lyric line counts' ($diffText -match 'lines:Track01') 'no lyric line diff'
+
+Write-Output '--- 12. to-wav: verdicts, transcoding, guard rails ---'
+$fakeFf = Join-Path $here 'fake-ffmpeg.ps1'
+$rawDirty = Join-Path $root 'towav-dirty'
+New-Item -ItemType Directory -Path $rawDirty -Force | Out-Null
+foreach ($n in @('good.m4a', 'hot.m4a', 'quiet.m4a', 'clip.m4a')) {
+    [System.IO.File]::WriteAllBytes((Join-Path $rawDirty $n), [byte[]](1..16))
+}
+$towavOut = & (Join-Path $scripts 'to-wav.ps1') -Root $rawDirty -OutDir $rawDirty -Ffmpeg $fakeFf 2>&1
+$towavText = $towavOut -join "`n"
+Check 'to-wav exits 1 when some files are out of tolerance' ($LASTEXITCODE -eq 1) "exit=$LASTEXITCODE"
+Check 'to-wav flags HOT' ($towavText -match 'HOT') 'no HOT verdict'
+Check 'to-wav flags LOUDNESS' ($towavText -match 'LOUDNESS') 'no LOUDNESS verdict'
+Check 'to-wav flags CLIPPED' ($towavText -match 'CLIPPED') 'no CLIPPED verdict'
+Check 'to-wav writes wav into a per-track folder' ((Test-Path -LiteralPath (Join-Path $rawDirty 'good\good.wav'))) 'good\good.wav missing'
+
+$rawClean = Join-Path $root 'towav-clean'
+New-Item -ItemType Directory -Path $rawClean -Force | Out-Null
+[System.IO.File]::WriteAllBytes((Join-Path $rawClean 'good.m4a'), [byte[]](1..16))
+& (Join-Path $scripts 'to-wav.ps1') -Root $rawClean -OutDir $rawClean -Ffmpeg $fakeFf -Quiet | Out-Null
+Check 'to-wav exits 0 when everything is in tolerance' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+
+$rawDry = Join-Path $root 'towav-dry'
+New-Item -ItemType Directory -Path $rawDry -Force | Out-Null
+[System.IO.File]::WriteAllBytes((Join-Path $rawDry 'good.m4a'), [byte[]](1..16))
+& (Join-Path $scripts 'to-wav.ps1') -Root $rawDry -OutDir $rawDry -Ffmpeg $fakeFf -DryRun -Quiet | Out-Null
+Check 'to-wav -DryRun writes nothing' (-not (Test-Path -LiteralPath (Join-Path $rawDry 'good\good.wav'))) 'wav created in dry run'
+
+& (Join-Path $scripts 'to-wav.ps1') -Root $rawClean -OutDir $rawClean -Ffmpeg 'C:\nope\ffmpeg.exe' -Quiet | Out-Null
+Check 'to-wav exits 2 when ffmpeg is missing' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+
+# a first run must not die on a folder that does not exist yet
+$rawNew = Join-Path $root 'towav-newdir'
+$outNew = Join-Path $root 'towav-out-new'
+New-Item -ItemType Directory -Path $rawNew -Force | Out-Null
+[System.IO.File]::WriteAllBytes((Join-Path $rawNew 'good.m4a'), [byte[]](1..16))
+$newOut = & (Join-Path $scripts 'to-wav.ps1') -Root $rawNew -OutDir $outNew -Ffmpeg $fakeFf 2>&1
+Check 'to-wav creates a missing -OutDir' ((Test-Path -LiteralPath (Join-Path $outNew 'good\good.wav'))) 'OutDir was not created'
+Check 'to-wav says it created the -OutDir' ((($newOut -join "`n") -match 'created just now')) 'no created note'
+
+# -Flat is the escape hatch for throwaway listening copies; the release tree
+# keeps the folder form so build-manifest and the upload hand-off agree.
+$flatDir = Join-Path $root 'towav-flat'
+& (Join-Path $scripts 'to-wav.ps1') -Root $rawNew -OutDir $flatDir -Flat -Ffmpeg $fakeFf -Quiet | Out-Null
+Check 'to-wav -Flat writes beside the folder, not inside it' ((Test-Path -LiteralPath (Join-Path $flatDir 'good.wav'))) 'flat wav missing'
+
+Write-Output '--- 13. tokens.json drives the lyric header parser ---'
+$tokensPath = Join-Path $repo 'assets\tokens.json'
+$tokensOk = Test-Path -LiteralPath $tokensPath
+Check 'assets/tokens.json exists' $tokensOk 'missing tokens.json'
+if ($tokensOk) {
+    $tk = Get-Content -LiteralPath $tokensPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $tokDir = Join-Path $root 'tok'
+    $tokTrack = Join-Path $tokDir 'Tok01'
+    New-Item -ItemType Directory -Path $tokTrack -Force | Out-Null
+    $labelTitle = [string]$tk.lyric_labels.title
+    $colon = [string]$tk.colon_fullwidth
+    $body = @(
+        ($labelTitle + $colon + 'ParsedTitle')
+        'BPM: 92'
+        ''
+        'line one'
+        'line two'
+    ) -join "`n"
+    [System.IO.File]::WriteAllText((Join-Path $tokTrack 'Tok01.txt'), $body, $utf8NoBom)
+    [System.IO.File]::WriteAllBytes((Join-Path $tokTrack 'Tok01.wav'), [byte[]](1..64))
+    & (Join-Path $scripts 'build-manifest.ps1') -Root $tokDir -Quiet | Out-Null
+    $tokManifest = Get-Content -LiteralPath (Join-Path $tokDir 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    Check 'tokens.json: Chinese header parsed into the title' ([string]$tokManifest.Title -eq 'ParsedTitle') ("got title=" + $tokManifest.Title)
+    Check 'tokens.json: BPM still read' ([string]$tokManifest.BPM -eq '92') ("got BPM=" + $tokManifest.BPM)
+}
+
+Write-Output '--- 14. placeholders beyond <THIS>, duplicate rows ---'
+# dai deng lu que ren: a note to self someone types while waiting for the account
+$noteToSelf = [string]([char]0x5F85 + [char]0x767B + [char]0x5F55 + [char]0x786E + [char]0x8BA4)
+$noteCfgPath = New-Cfg 'note-to-self.json' @{} @(
+    (New-Track 'Track01' $moodOk $sceneOk $lyrPath)
+) 'single'
+$noteObj = [System.IO.File]::ReadAllText($noteCfgPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+$noteObj.artist = $noteToSelf
+Write-JsonFile $noteCfgPath ($noteObj | ConvertTo-Json -Depth 8)
+$noteOut = & (Join-Path $scripts 'check-config.ps1') -Config $noteCfgPath 2>&1
+Check 'check-config exits 2 on a note-to-self placeholder' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+Check 'check-config calls it a placeholder' ((($noteOut -join "`n") -match 'still a placeholder')) 'not reported as placeholder'
+
+$goodOut = & (Join-Path $scripts 'check-config.ps1') -Config $goodCfgPath 2>&1
+$goodLines = @($goodOut | Where-Object { $_ -match '^OK\s+defaults\.language' })
+Check 'check-config prints each default field once' ($goodLines.Count -eq 1) ("language rows=" + $goodLines.Count)
+
+Write-Output '--- 15. install completeness ---'
+$manifestScript = Join-Path $scripts 'install-manifest.ps1'
+Check 'scripts/install-manifest.ps1 exists' (Test-Path -LiteralPath $manifestScript) 'missing'
+& (Join-Path $scripts 'install-manifest.ps1') -Quiet | Out-Null
+Check 'install-manifest verifies the shipped tree' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+
+$fakeRepo = Join-Path $root 'fake-install'
+New-Item -ItemType Directory -Path (Join-Path $fakeRepo 'assets') -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $repo 'assets\install-manifest.json') -Destination (Join-Path $fakeRepo 'assets\install-manifest.json')
+& (Join-Path $scripts 'install-manifest.ps1') -RepoRoot $fakeRepo -Quiet | Out-Null
+Check 'install-manifest exits 2 on a half-extracted copy' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+
+# A retried extract over an old folder leaves strays; that must be called out,
+# not waved through as "local junk".
+$strayRepo = Join-Path $root 'stray-install'
+robocopy $repo $strayRepo /E /XD '.git' '.claude' '__pycache__' 'releases' 'cache' /XF '*.zip' /NFL /NDL /NJH /NJS /NP | Out-Null
+Set-Content -LiteralPath (Join-Path $strayRepo 'references\old-leftover.md') -Value 'x'
+$strayOut = & (Join-Path $scripts 'install-manifest.ps1') -RepoRoot $strayRepo 2>&1
+Check 'install-manifest flags leftovers from an interrupted extract' (($strayOut -join "`n") -match 'unexpected file') 'no unexpected-file warning'
+
+
+
+Write-Output '--- 16. cover origin is the user choice, and it is recorded ---'
+# Both routes are legal; what the script refuses is a value outside the two,
+# because then the handoff cannot say where the image came from.
+$coverAiCfg = New-Cfg 'cover-ai.json' @{} @(
+    (New-Track 'Track01' $moodOk $sceneOk $lyrPath)
+) 'single'
+$caiObj = [System.IO.File]::ReadAllText($coverAiCfg, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+$caiObj.release | Add-Member -NotePropertyName cover_source -NotePropertyValue 'ai' -Force
+Write-JsonFile $coverAiCfg ($caiObj | ConvertTo-Json -Depth 8)
+$coverAiOut = & (Join-Path $scripts 'check-config.ps1') -Config $coverAiCfg 2>&1
+Check 'check-config accepts an AI-generated cover' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+Check 'check-config asks for the cover generator when cover_source=ai' ((($coverAiOut -join "`n") -match 'name the generator')) 'no generator hint'
+
+$coverUserCfg = New-Cfg 'cover-user.json' @{} @(
+    (New-Track 'Track01' $moodOk $sceneOk $lyrPath)
+) 'single'
+$cusObj = [System.IO.File]::ReadAllText($coverUserCfg, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+$cusObj.release | Add-Member -NotePropertyName cover_source -NotePropertyValue 'user' -Force
+Write-JsonFile $coverUserCfg ($cusObj | ConvertTo-Json -Depth 8)
+& (Join-Path $scripts 'check-config.ps1') -Config $coverUserCfg | Out-Null
+Check 'check-config accepts a user-supplied cover' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+
+$coverBadCfg = New-Cfg 'cover-bad.json' @{} @(
+    (New-Track 'Track01' $moodOk $sceneOk $lyrPath)
+) 'single'
+$cbadObj = [System.IO.File]::ReadAllText($coverBadCfg, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+$cbadObj.release | Add-Member -NotePropertyName cover_source -NotePropertyValue 'stock' -Force
+Write-JsonFile $coverBadCfg ($cbadObj | ConvertTo-Json -Depth 8)
+& (Join-Path $scripts 'check-config.ps1') -Config $coverBadCfg | Out-Null
+Check 'check-config rejects a cover_source outside ai / user' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+
+Write-Output '--- 17. AI tool is the user choice, not the preselected default ---'
+# The form preselects the last used tool; a name outside the captured options is
+# legal (it goes through "other" + free text), so it must warn, never block.
+$toolCfg = New-Cfg 'ai-tool-custom.json' @{ ai_tool = 'Mureka' } @(
+    (New-Track 'Track01' $moodOk $sceneOk $lyrPath)
+) 'single'
+$toolOut = & (Join-Path $scripts 'check-config.ps1') -Config $toolCfg 2>&1
+Check 'check-config accepts an AI tool outside the captured options' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+Check 'check-config tells the user to use other + free text' ((($toolOut -join "`n") -match "other' \+ this free-text name")) 'no other+free-text hint'
+
+$toolKnownCfg = New-Cfg 'ai-tool-known.json' @{} @(
+    (New-Track 'Track01' $moodOk $sceneOk $lyrPath)
+) 'single'
+$toolKnownOut = & (Join-Path $scripts 'check-config.ps1') -Config $toolKnownCfg 2>&1
+Check 'check-config stays quiet when the tool is a captured option' (-not (($toolKnownOut -join "`n") -match 'outside the captured options')) 'unexpected list warning'
+
+Write-Output '--- 19. tag caps and multi-genre come from platform-enums.json ---'
+$moodVals = @($enumTbl.fields.mood.values | ForEach-Object { [string]$_ })
+$tooManyCfg = New-Cfg 'mood-too-many.json' @{} @(
+    [ordered]@{ title = 'Track01'; mood = @($moodVals[0], $moodVals[1], $moodVals[2], $moodVals[3]); scene = @($sceneOk) }
+) 'single'
+$tooManyOut = & (Join-Path $scripts 'check-config.ps1') -Config $tooManyCfg 2>&1
+Check 'check-config exits 2 on 4 moods' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+Check 'check-config names the mood cap' ((($tooManyOut -join "`n") -match 'at most 3')) 'no cap message'
+
+$threeCfg = New-Cfg 'mood-three.json' @{} @(
+    [ordered]@{ title = 'Track01'; mood = @($moodVals[0], $moodVals[1], $moodVals[2]); scene = @($sceneOk) }
+) 'single'
+& (Join-Path $scripts 'check-config.ps1') -Config $threeCfg | Out-Null
+Check 'check-config accepts 3 moods' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+
+$twoGenre = @($enumTbl.fields.genre.values | ForEach-Object { [string]$_ })
+$genre2Cfg = New-Cfg 'genre-two.json' @{ genre = ($twoGenre[0] + [char]0x3001 + $twoGenre[1]) } @(
+    (New-Track 'Track01' $moodOk $sceneOk $lyrPath)
+) 'single'
+& (Join-Path $scripts 'check-config.ps1') -Config $genre2Cfg | Out-Null
+Check 'check-config accepts two genres written with the ideographic comma' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+
+$genre3Cfg = New-Cfg 'genre-three.json' @{ genre = ($genreOk + ' / 民谣 / ' + $twoGenre[2]) } @(
+    (New-Track 'Track01' $moodOk $sceneOk $lyrPath)
+) 'single'
+& (Join-Path $scripts 'check-config.ps1') -Config $genre3Cfg | Out-Null
+Check 'check-config rejects three genres' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+
+Write-Output '--- 20. prune-workdir: dry run by default, never touches tracks ---'
+$rel = Join-Path $root 'prune-release'
+$trackDir = Join-Path $rel 'tracks\Song01'
+New-Item -ItemType Directory -Path $trackDir -Force | Out-Null
+[System.IO.File]::WriteAllBytes((Join-Path $trackDir 'Song01.wav'), [byte[]](1..64))
+[System.IO.File]::WriteAllText((Join-Path $trackDir 'Song01.txt'), 'x', $utf8NoBom)
+[System.IO.File]::WriteAllText((Join-Path $rel 'cover.jpg'), 'img', $utf8NoBom)
+New-Item -ItemType Directory -Path (Join-Path $rel '_raw') -Force | Out-Null
+[System.IO.File]::WriteAllBytes((Join-Path $rel '_raw\Song01.m4a'), [byte[]](1..32))
+New-Item -ItemType Directory -Path (Join-Path $rel '_batch-01') -Force | Out-Null
+[System.IO.File]::WriteAllText((Join-Path $rel '_batch-01\form.tmp'), 't', $utf8NoBom)
+New-Item -ItemType Directory -Path (Join-Path $rel 'emptycorner') -Force | Out-Null
+
+$pruneDry = & (Join-Path $scripts 'prune-workdir.ps1') -Release $rel 2>&1
+Check 'prune-workdir defaults to a dry run' (($pruneDry -join "`n") -match 'DRY RUN') 'no dry-run notice'
+Check 'prune-workdir dry run keeps _raw' (Test-Path -LiteralPath (Join-Path $rel '_raw\Song01.m4a')) '_raw was deleted'
+Check 'prune-workdir dry run lists the empty folder' (($pruneDry -join "`n") -match 'emptycorner') 'empty folder not listed'
+
+& (Join-Path $scripts 'prune-workdir.ps1') -Release $rel -Apply | Out-Null
+Check 'prune-workdir -Apply without -Yes refuses' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+Check 'refusal deleted nothing' (Test-Path -LiteralPath (Join-Path $rel '_raw\Song01.m4a')) '_raw was deleted without -Yes'
+
+& (Join-Path $scripts 'prune-workdir.ps1') -Release $rel -Apply -Yes -Quiet | Out-Null
+Check 'prune-workdir -Apply -Yes exits 0' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+Check 'prune-workdir removed _raw' (-not (Test-Path -LiteralPath (Join-Path $rel '_raw'))) '_raw still there'
+Check 'prune-workdir removed the batch folder' (-not (Test-Path -LiteralPath (Join-Path $rel '_batch-01'))) '_batch-01 still there'
+Check 'prune-workdir kept the track wav' (Test-Path -LiteralPath (Join-Path $trackDir 'Song01.wav')) 'track wav deleted'
+Check 'prune-workdir kept the cover' (Test-Path -LiteralPath (Join-Path $rel 'cover.jpg')) 'cover deleted'
+
+$noWav = Join-Path $root 'prune-empty'
+New-Item -ItemType Directory -Path (Join-Path $noWav 'tracks') -Force | Out-Null
+& (Join-Path $scripts 'prune-workdir.ps1') -Release $noWav -Apply -Yes | Out-Null
+Check 'prune-workdir refuses a release with no wav' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+
+Write-Output '--- 22. optional fields are a per-field user decision: ai / custom / blank ---'
+# Every optional field is the user's call. The script's job is only to make sure
+# the recorded decision is executable: a mode exists, the mode is allowed for that
+# field type, and a value is present exactly when the mode needs one.
+$optCfg = New-Cfg 'optional-ok.json' @{} @(
+    (New-Track 'Track01' $moodOk $sceneOk $lyrPath)
+) 'single'
+$optObj = [System.IO.File]::ReadAllText($optCfg, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+$optObj | Add-Member -NotePropertyName optional -NotePropertyValue ([pscustomobject]@{
+    producer_note = [pscustomobject]@{ mode = 'ai' }
+    alias         = [pscustomobject]@{ mode = 'custom'; value = 'AliasOne' }
+    campaign      = [pscustomobject]@{ mode = 'blank' }
+}) -Force
+Write-JsonFile $optCfg ($optObj | ConvertTo-Json -Depth 8)
+$optOut = & (Join-Path $scripts 'check-config.ps1') -Config $optCfg 2>&1
+Check 'check-config accepts ai / custom / blank' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+Check 'check-config records the ai draft as pending user approval' ((($optOut -join "`n") -match 'user approves')) 'no ai-approval row'
+Check 'check-config echoes the custom value' ((($optOut -join "`n") -match 'AliasOne')) 'custom value not echoed'
+
+function New-OptCfg([string]$name, [object]$block) {
+    $p = New-Cfg $name @{} @( (New-Track 'Track01' $moodOk $sceneOk $lyrPath) ) 'single'
+    $o = [System.IO.File]::ReadAllText($p, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+    $o | Add-Member -NotePropertyName optional -NotePropertyValue $block -Force
+    Write-JsonFile $p ($o | ConvertTo-Json -Depth 8)
+    return $p
+}
+
+$optBadMode = New-OptCfg 'optional-bad-mode.json' ([pscustomobject]@{ producer_note = [pscustomobject]@{ mode = 'auto' } })
+$optBadModeOut = & (Join-Path $scripts 'check-config.ps1') -Config $optBadMode 2>&1
+Check 'check-config rejects an unknown mode' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+Check 'unknown mode error lists the three legal modes' ((($optBadModeOut -join "`n") -match 'ai / custom / blank')) 'no mode list'
+
+$optNoValue = New-OptCfg 'optional-no-value.json' ([pscustomobject]@{ alias = [pscustomobject]@{ mode = 'custom' } })
+$optNoValueOut = & (Join-Path $scripts 'check-config.ps1') -Config $optNoValue 2>&1
+Check 'check-config rejects custom without a value' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+
+$optFileAi = New-OptCfg 'optional-file-ai.json' ([pscustomobject]@{ originality_proof = [pscustomobject]@{ mode = 'ai' } })
+$optFileAiOut = & (Join-Path $scripts 'check-config.ps1') -Config $optFileAi 2>&1
+Check 'check-config rejects ai for a file field' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+Check 'file-field rejection names the allowed modes' ((($optFileAiOut -join "`n") -match "not allowed for file")) 'no per-type rejection'
+
+$optChoiceAi = New-OptCfg 'optional-choice-ai.json' ([pscustomobject]@{ campaign = [pscustomobject]@{ mode = 'ai' } })
+& (Join-Path $scripts 'check-config.ps1') -Config $optChoiceAi | Out-Null
+Check 'check-config rejects ai for a platform choice (campaign)' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+
+$optBlankValue = New-OptCfg 'optional-blank-value.json' ([pscustomobject]@{ material = [pscustomobject]@{ mode = 'blank'; value = 'x.jpg' } })
+$optBlankValueOut = & (Join-Path $scripts 'check-config.ps1') -Config $optBlankValue 2>&1
+Check 'check-config warns when blank carries a value' (($LASTEXITCODE -eq 0) -and (($optBlankValueOut -join "`n") -match 'mode=blank but a value is set')) "exit=$LASTEXITCODE"
+
+$optUnknown = New-OptCfg 'optional-unknown.json' ([pscustomobject]@{ theme_song = [pscustomobject]@{ mode = 'blank' } })
+$optUnknownOut = & (Join-Path $scripts 'check-config.ps1') -Config $optUnknown 2>&1
+Check 'check-config warns on a field it has not captured' (($LASTEXITCODE -eq 0) -and (($optUnknownOut -join "`n") -match 'not a captured platform field')) "exit=$LASTEXITCODE"
+
+$optMissing = New-Cfg 'optional-missing.json' @{} @(
+    (New-Track 'Track01' $moodOk $sceneOk $lyrPath)
+) 'single'
+$optMissingOut = & (Join-Path $scripts 'check-config.ps1') -Config $optMissing 2>&1
+Check 'check-config asks once when the whole optional block is absent' (($LASTEXITCODE -eq 0) -and (($optMissingOut -join "`n") -match 'no block: every optional field will be left blank')) "exit=$LASTEXITCODE"
+
+$enumOptText = [System.IO.File]::ReadAllText((Join-Path $repo 'assets\platform-enums.json'), [System.Text.Encoding]::UTF8)
+Check 'platform-enums registers the optional field set' ($enumOptText -match 'optional_fields') 'no optional_fields in platform-enums.json'
+$profText = [System.IO.File]::ReadAllText((Join-Path $repo 'references\profile.md'), [System.Text.Encoding]::UTF8)
+Check 'profile.md documents the three modes' (($profText -match '## §2\.5')) 'no §2.5 section'
+
+Write-Output '--- 24. performer name is keep / custom, not a silent default ---'
+$amCfg = New-Cfg 'artist-keep.json' @{} @(
+    (New-Track 'Track01' $moodOk $sceneOk $lyrPath)
+) 'single'
+$amObj = [System.IO.File]::ReadAllText($amCfg, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+$amObj.defaults | Add-Member -NotePropertyName artist_mode -NotePropertyValue 'keep' -Force
+Write-JsonFile $amCfg ($amObj | ConvertTo-Json -Depth 8)
+$amOut = & (Join-Path $scripts 'check-config.ps1') -Config $amCfg 2>&1
+Check 'check-config accepts artist_mode=keep' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+Check 'keep is spelled out as leave-untouched' ((($amOut -join "`n") -match 'leave the pre-filled performer name untouched')) 'no keep row'
+
+$amCustomCfg = New-Cfg 'artist-custom.json' @{} @(
+    (New-Track 'Track01' $moodOk $sceneOk $lyrPath)
+) 'single'
+$amcObj = [System.IO.File]::ReadAllText($amCustomCfg, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+$amcObj.defaults | Add-Member -NotePropertyName artist_mode -NotePropertyValue 'custom' -Force
+Write-JsonFile $amCustomCfg ($amcObj | ConvertTo-Json -Depth 8)
+$amcOut = & (Join-Path $scripts 'check-config.ps1') -Config $amCustomCfg 2>&1
+Check 'custom without a name is rejected' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+Check 'the rejection says the name is required' ((($amcOut -join "`n") -match 'artist_mode=custom needs a name')) 'no custom-name error'
+
+$amBadCfg = New-Cfg 'artist-bad.json' @{} @(
+    (New-Track 'Track01' $moodOk $sceneOk $lyrPath)
+) 'single'
+$ambObj = [System.IO.File]::ReadAllText($amBadCfg, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+$ambObj.defaults | Add-Member -NotePropertyName artist_mode -NotePropertyValue 'rename' -Force
+Write-JsonFile $amBadCfg ($ambObj | ConvertTo-Json -Depth 8)
+& (Join-Path $scripts 'check-config.ps1') -Config $amBadCfg | Out-Null
+Check 'an unknown artist_mode is rejected' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+
+$profAm = [System.IO.File]::ReadAllText((Join-Path $repo 'references\profile.md'), [System.Text.Encoding]::UTF8)
+Check 'profile asks the performer question with the two options' (($profAm -match 'artist_mode') -and ($profAm -match '不修改')) 'no artist_mode question'
+$flowAm = [System.IO.File]::ReadAllText((Join-Path $repo 'references\workflow.md'), [System.Text.Encoding]::UTF8)
+Check 'workflow treats listening checks as opt-in' ($flowAm -match '听校：默认不做') 'no opt-in listening rule'
+$packAm = [System.IO.File]::ReadAllText((Join-Path $repo 'references\qa-and-packaging.md'), [System.Text.Encoding]::UTF8)
+Check 'packaging doc names zip as the default' ($packAm -match '<RELEASE>\.zip') 'no zip default in qa doc'
+
+Write-Output '--- 25. the real musician entry URL stays in the docs ---'
+$play = [System.IO.File]::ReadAllText((Join-Path $repo 'references\upload-playbook.md'), [System.Text.Encoding]::UTF8)
+Check 'upload-playbook records the verified entry URL' ($play -match 'music\.163\.com/musician/artist/home') 'no verified entry URL'
+Check 'upload-playbook warns that /st/ is a 404' ($play -match '/st/musician/artist/home') 'no /st/ warning'
+$stBad = [string]([char]0x0034 + [char]0x0030 + [char]0x0034)
+Check 'upload-playbook says 404 is a URL mistake, not a missing account' (($play -match $stBad) -and ($play -match 'URL')) 'no 404 rule'
+$pit = [System.IO.File]::ReadAllText((Join-Path $repo 'references\pitfalls.md'), [System.Text.Encoding]::UTF8)
+Check 'pitfalls lists the 404 entry trap' (($pit -match '/st/') -and ($pit -match 'artist/home')) 'no pitfall row'
+Check 'the entry rule says judge by page elements' ($play -match '发布作品') 'no element-based judgement'
+
+Write-Output '--- 26. the input channel is the user choice, and it is enforced ---'
+function New-AutoCfg([string]$name, [string]$mode) {
+    $p = New-Cfg $name @{} @( (New-Track 'Track01' $moodOk $sceneOk $lyrPath) ) 'single'
+    $o = [System.IO.File]::ReadAllText($p, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+    $o | Add-Member -NotePropertyName automation -NotePropertyValue ([pscustomobject]@{ input = $mode }) -Force
+    Write-JsonFile $p ($o | ConvertTo-Json -Depth 8)
+    return $p
+}
+
+$autoCtl = New-AutoCfg 'automation-controls.json' 'controls'
+$autoCtlOut = & (Join-Path $scripts 'check-config.ps1') -Config $autoCtl 2>&1
+Check 'check-config accepts controls' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+Check 'controls is described as no pointer clicks' ((($autoCtlOut -join "`n") -match 'no pointer clicks')) 'no controls description'
+
+$autoPtr = New-AutoCfg 'automation-pointer.json' 'pointer'
+$autoPtrOut = & (Join-Path $scripts 'check-config.ps1') -Config $autoPtr 2>&1
+Check 'check-config accepts pointer' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+Check 'pointer mode demands a read-back after every click' ((($autoPtrOut -join "`n") -match 'followed by reading the control value')) 'no read-back rule'
+
+$autoCdp = New-AutoCfg 'automation-cdp.json' 'cdp'
+$autoCdpOut = & (Join-Path $scripts 'check-config.ps1') -Config $autoCdp 2>&1
+Check 'check-config accepts cdp' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+Check 'cdp mode asks for a debugging port' ((($autoCdpOut -join "`n") -match 'debugging port')) 'no port caveat'
+
+$autoBad = New-AutoCfg 'automation-bad.json' 'mouse'
+$autoBadOut = & (Join-Path $scripts 'check-config.ps1') -Config $autoBad 2>&1
+Check 'an unknown input channel is rejected' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+Check 'the rejection lists the three channels' ((($autoBadOut -join "`n") -match 'controls / pointer / cdp')) 'no channel list'
+
+$autoNone = New-Cfg 'automation-missing.json' @{} @(
+    (New-Track 'Track01' $moodOk $sceneOk $lyrPath)
+) 'single'
+$autoNoneOut = & (Join-Path $scripts 'check-config.ps1') -Config $autoNone 2>&1
+Check 'a missing automation block only warns and tells the agent to ask' (($LASTEXITCODE -eq 0) -and (($autoNoneOut -join "`n") -match 'ask the user')) "exit=$LASTEXITCODE"
+
+$hostTxt = [System.IO.File]::ReadAllText((Join-Path $repo 'references\host-control.md'), [System.Text.Encoding]::UTF8)
+Check 'host-control documents the four channels' (($hostTxt -match 'automation\.input') -and ($hostTxt -match 'performSecondaryAction')) 'no channel section'
+Check 'host-control forbids silent upgrades' ($hostTxt -match '不许自己悄悄升级') 'no silent-upgrade rule'
+$profAuto = [System.IO.File]::ReadAllText((Join-Path $repo 'references\profile.md'), [System.Text.Encoding]::UTF8)
+Check 'profile records the input channel as a user choice' ($profAuto -match 'automation\.input') 'no automation row in profile'
+
+if (-not $Keep) { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+
+Write-Output '--- 18. host capability doc is shipped and linked ---'
+$hostDoc = Join-Path $repo 'references\host-control.md'
+Check 'references/host-control.md exists' (Test-Path -LiteralPath $hostDoc) 'missing host-control.md'
+if (Test-Path -LiteralPath $hostDoc) {
+    $hd = [System.IO.File]::ReadAllText($hostDoc, [System.Text.Encoding]::UTF8)
+    $shotWord = [string]([char]0x622A + [char]0x5C4F)                                   # screenshot
+    $dlgWord = [string]([char]0x6587 + [char]0x4EF6 + [char]0x5BF9 + [char]0x8BDD + [char]0x6846)  # file dialog
+    Check 'host-control covers the three capability checks' (($hd -match $shotWord) -and ($hd -match $dlgWord)) 'missing screenshot or file-dialog rule'
+}
+$skillText = [System.IO.File]::ReadAllText((Join-Path $repo 'SKILL.md'), [System.Text.Encoding]::UTF8)
+Check 'SKILL.md points at host-control.md' ($skillText -match 'host-control\.md') 'no link from SKILL.md'
+
+Write-Output '--- 21. real-machine findings stay in the docs ---'
+$uiText = [System.IO.File]::ReadAllText((Join-Path $repo 'references\ui-automation-notes.md'), [System.Text.Encoding]::UTF8)
+$fieldText = [System.IO.File]::ReadAllText((Join-Path $repo 'references\field-spec.md'), [System.Text.Encoding]::UTF8)
+Check 'ui-notes teach secondary actions for dropdowns and radios' ($uiText -match 'performSecondaryAction') 'no secondary-action rule'
+$pct = [string]([char]0x0033 + [char]0x0030 + [char]0x0025)
+Check 'ui-notes warn that 30% is copy, not progress' (($uiText -match $pct) -and ($uiText -match '1:55')) 'no 30% / duration rule'
+Check 'ui-notes cover the modal error window greying the dialog' ($uiText -match 'INPUT_FOCUS_CHANGED') 'no error-window rule'
+$thirteen = [string]([char]0x0031 + [char]0x0033)
+Check 'field-spec says the optional set is 13+ items' ($fieldText -match $thirteen) 'no 13+ note'
+Check 'SKILL mentions prune-workdir in the script map' ($skillText -match 'prune-workdir') 'no prune-workdir in SKILL.md'
+
+Write-Output '--- 27. AI label vs AI tool is asked as two questions, options in fixed order ---'
+$enumTxt = [System.IO.File]::ReadAllText((Join-Path $repo 'assets\platform-enums.json'), [System.Text.Encoding]::UTF8)
+$enumObj = $enumTxt | ConvertFrom-Json
+$aiBlock = $enumObj.fields.ai_tool
+Check 'ai_tool declares a choice_order' ($null -ne $aiBlock.choice_order) 'no choice_order on ai_tool'
+if ($null -ne $aiBlock.choice_order) {
+    Check 'choice_order starts with the current tool' ($aiBlock.choice_order[0] -eq 'current') "first=$($aiBlock.choice_order[0])"
+    Check 'choice_order ends with other' ($aiBlock.choice_order[-1] -eq 'other') "last=$($aiBlock.choice_order[-1])"
+    Check 'choice_order has the three segments' ($aiBlock.choice_order.Count -eq 3) "count=$($aiBlock.choice_order.Count)"
+}
+$curTool = -join @([char]0x5F53, [char]0x524D, [char]0x7528, [char]0x7684, [char]0x5DE5, [char]0x5177)   # current tool
+$labelQ  = -join @([char]0x6807, [char]0x4E0D, [char]0x6807)                                        # label-or-not
+$skillTxt2 = [System.IO.File]::ReadAllText((Join-Path $repo 'SKILL.md'), [System.Text.Encoding]::UTF8)
+$profTxt2  = [System.IO.File]::ReadAllText((Join-Path $repo 'references\profile.md'), [System.Text.Encoding]::UTF8)
+$pbTxt     = [System.IO.File]::ReadAllText((Join-Path $repo 'references\upload-playbook.md'), [System.Text.Encoding]::UTF8)
+$qsTxt     = [System.IO.File]::ReadAllText((Join-Path $repo 'QUICKSTART-single.md'), [System.Text.Encoding]::UTF8)
+Check 'SKILL asks label-or-not separately from the tool' (($skillTxt2 -match $labelQ) -and ($skillTxt2 -match $curTool)) 'SKILL.md still merges the two questions'
+Check 'profile puts the current tool first' (($profTxt2 -match $curTool) -and ($profTxt2 -match $labelQ)) 'profile.md lacks the ordering'
+Check 'upload-playbook states the two questions' (($pbTxt -match $curTool) -and ($pbTxt -match $labelQ)) 'playbook lacks the two-question rule'
+Check 'quickstart lists current tool first' (($qsTxt -match $curTool) -and ($qsTxt -match $labelQ)) 'quickstart lacks the ordering'
+$fieldTxt2 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\field-spec.md'), [System.Text.Encoding]::UTF8)
+Check 'field-spec spells out the three-part option order' (($fieldTxt2 -match $curTool) -and ($fieldTxt2 -match 'ai_work')) 'field-spec row not updated'
+
+Write-Output '--- 28. pass-through: native wav is copied, never transcoded ---'
+function New-TestWav([string]$path, [int]$rate, [int]$ch, [int]$sec) {
+    $bits = 16
+    $blockAlign = $ch * 2
+    $n = $rate * $sec * $blockAlign
+    $bytes = New-Object byte[] $n
+    for ($i = 0; $i -lt $n; $i += 2) {
+        $v = [int16]([math]::Sin(2 * [math]::PI * 440 * ($i / $blockAlign) / $rate) * 8000)
+        $b = [BitConverter]::GetBytes($v)
+        $bytes[$i] = $b[0]
+        $bytes[$i + 1] = $b[1]
+    }
+    $fs = [System.IO.File]::Create($path)
+    $bw = New-Object System.IO.BinaryWriter($fs)
+    $bw.Write([System.Text.Encoding]::ASCII.GetBytes('RIFF'))
+    $bw.Write([int32](36 + $n))
+    $bw.Write([System.Text.Encoding]::ASCII.GetBytes('WAVE'))
+    $bw.Write([System.Text.Encoding]::ASCII.GetBytes('fmt '))
+    $bw.Write([int32]16)
+    $bw.Write([int16]1)
+    $bw.Write([int16]$ch)
+    $bw.Write([int32]$rate)
+    $bw.Write([int32]($rate * $blockAlign))
+    $bw.Write([int16]$blockAlign)
+    $bw.Write([int16]$bits)
+    $bw.Write([System.Text.Encoding]::ASCII.GetBytes('data'))
+    $bw.Write([int32]$n)
+    $bw.Write($bytes)
+    $bw.Flush()
+    $fs.Dispose()
+}
+
+$ptRoot = Join-Path $root 'pt'
+$ptRaw = Join-Path $ptRoot '_raw'
+New-Item -ItemType Directory -Path $ptRaw -Force | Out-Null
+$goodWav = Join-Path $ptRaw 'Good.wav'
+New-TestWav -path $goodWav -rate 44100 -ch 2 -sec 2
+$ptOut = Join-Path $ptRoot 'tracks'
+$ptLog = (& (Join-Path $scripts 'to-wav.ps1') -Root $ptRaw -OutDir $ptOut -PassThrough -Ffmpeg 'C:\no-such\ffmpeg.exe' 2>&1 | Out-String)
+$ptCode = $LASTEXITCODE
+Check 'pass-through exits 0 on a compliant wav' ($ptCode -eq 0) "exit=$ptCode"
+$ptDst = Join-Path $ptOut 'Good\Good.wav'
+Check 'pass-through writes <TITLE>\<TITLE>.wav' (Test-Path -LiteralPath $ptDst) 'destination missing'
+if (Test-Path -LiteralPath $ptDst) {
+    $h1 = (Get-FileHash -LiteralPath $goodWav).Hash
+    $h2 = (Get-FileHash -LiteralPath $ptDst).Hash
+    Check 'pass-through copies the bytes unchanged' ($h1 -eq $h2) 'hash differs (re-encoded?)'
+}
+Check 'pass-through never touches ffmpeg' ($ptLog -notmatch 'ffmpeg not found') 'script demanded ffmpeg'
+Check 'pass-through says loudness was not measured' ($ptLog -match 'loudness NOT measured') 'no loudness caveat'
+
+$offRaw = Join-Path $ptRoot '_off'
+New-Item -ItemType Directory -Path $offRaw -Force | Out-Null
+New-TestWav -path (Join-Path $offRaw 'Off.wav') -rate 22050 -ch 1 -sec 2
+$offLog = (& (Join-Path $scripts 'to-wav.ps1') -Root $offRaw -OutDir (Join-Path $ptRoot 'off_out') -PassThrough 2>&1 | Out-String)
+$offCode = $LASTEXITCODE
+Check 'pass-through flags an off-spec wav' (($offCode -eq 1) -and ($offLog -match 'RATE')) "exit=$offCode"
+
+$mixRaw = Join-Path $ptRoot '_mix'
+New-Item -ItemType Directory -Path $mixRaw -Force | Out-Null
+New-TestWav -path (Join-Path $mixRaw 'Good.wav') -rate 44100 -ch 2 -sec 2
+Set-Content -LiteralPath (Join-Path $mixRaw 'Song.mp3') -Value 'not really audio' -Encoding ascii
+$mixLog = (& (Join-Path $scripts 'to-wav.ps1') -Root $mixRaw -OutDir (Join-Path $ptRoot 'mix_out') -PassThrough 2>&1 | Out-String)
+$mixCode = $LASTEXITCODE
+Check 'pass-through rejects a lossy source instead of pretending' (($mixCode -eq 2) -and ($mixLog -match 'cannot pass through')) "exit=$mixCode"
+
+$shortLog = (& (Join-Path $scripts 'to-wav.ps1') -Root $ptRaw -OutDir (Join-Path $ptRoot 'short_out') -PassThrough -MinSeconds 90 2>&1 | Out-String)
+Check 'pass-through honours -MinSeconds' (($LASTEXITCODE -eq 1) -and ($shortLog -match 'SHORT')) "exit=$LASTEXITCODE"
+
+$wfText = [System.IO.File]::ReadAllText((Join-Path $repo 'references\workflow.md'), [System.Text.Encoding]::UTF8)
+$gcText = [System.IO.File]::ReadAllText((Join-Path $repo 'references\generation-capability.md'), [System.Text.Encoding]::UTF8)
+Check 'workflow documents the no-transcode path' ($wfText -match '-PassThrough') 'workflow.md missing -PassThrough'
+Check 'generation doc prefers native wav' ($gcText -match '\-PassThrough') 'generation-capability.md missing -PassThrough'
+
+# doctor must not declare the audio scripts dead when only the transcode path is
+# off: a machine that never sees an mp3 still works end to end.
+$docOut = (& (Join-Path $scripts 'doctor.ps1') 2>&1 | Out-String)
+if ($docOut -match 'ffmpeg\s+not found') {
+    Check 'doctor offers the pass-through alternative when ffmpeg is absent' ($docOut -match 'PassThrough') 'doctor still calls to-wav unusable'
+    Check 'doctor does not call the audio path dead' ($docOut -notmatch 'unusable; transcode by hand') 'stale unusable wording'
+} else {
+    Check 'doctor sees ffmpeg, pass-through check skipped' $true 'n/a'
+    Check 'doctor sees ffmpeg, unusable wording check skipped' $true 'n/a'
+}
+
+Write-Output '--- 29. browser is the user pick, recorded in automation.browser ---'
+$browserDir = Join-Path ([System.IO.Path]::GetTempPath()) 'ncm-smoke-g29'
+if (Test-Path -LiteralPath $browserDir) { Remove-Item -LiteralPath $browserDir -Recurse -Force }
+New-Item -ItemType Directory -Path $browserDir -Force | Out-Null
+function New-AutoCfg([string]$name, [hashtable]$automation) {
+    $auto = [ordered]@{}
+    foreach ($k in $automation.Keys) { $auto[$k] = $automation[$k] }
+    $obj = [ordered]@{
+        artist = 'Tester'
+        account = [ordered]@{ verified = $true; ai_agreement_accepted = $false }
+        defaults = [ordered]@{
+            language = $langOk; genre = $genreOk; ai_work = $false; ai_tool = ''
+            song_type = 'original'; version = 'studio'; publish_timing = 'now'
+            license = $licOk; expected_lyric_lines = 0
+        }
+        release = [ordered]@{ unit = 'single'; name = 'SmokeEP'; cover = 'cover.jpg'; schedule = 'once'; batch_size = 1 }
+        tracks = @([ordered]@{ title = 'Track01'; mood = @($moodOk); scene = @($sceneOk) })
+        notes_template = 'note'
+        automation = $auto
+    }
+    $p = Join-Path $browserDir $name
+    Write-JsonFile $p ($obj | ConvertTo-Json -Depth 8)
+    return $p
+}
+$noBrowser = New-AutoCfg 'auto-nobrowser.json' @{ input = 'controls' }
+$noBrowserOut = (& (Join-Path $scripts 'check-config.ps1') -Config $noBrowser 2>&1 | Out-String)
+Check 'a missing browser choice only warns' (($LASTEXITCODE -eq 0) -and ($noBrowserOut -match 'which browser')) "exit=$LASTEXITCODE"
+
+$pickedBrowser = New-AutoCfg 'auto-browser.json' @{ input = 'controls'; browser = 'Edge' }
+$pickedOut = (& (Join-Path $scripts 'check-config.ps1') -Config $pickedBrowser 2>&1 | Out-String)
+$pickedCode = $LASTEXITCODE
+Check 'a picked browser passes' (($pickedCode -eq 0) -and ($pickedOut -match 'user picked: Edge')) "exit=$pickedCode"
+
+$staleBrowser = New-AutoCfg 'auto-browser-placeholder.json' @{ input = 'controls'; browser = '<BROWSER_PICKED_BY_USER>' }
+$staleOut = (& (Join-Path $scripts 'check-config.ps1') -Config $staleBrowser 2>&1 | Out-String)
+$staleCode = $LASTEXITCODE
+Check 'a placeholder browser is refused' (($staleCode -eq 2) -and ($staleOut -match 'still a placeholder')) "exit=$staleCode"
+
+$userPick = -join @([char]0x7531, [char]0x7528, [char]0x6237, [char]0x9009)   # chosen by the user
+$hostTxt2 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\host-control.md'), [System.Text.Encoding]::UTF8)
+Check 'host-control hands the browser choice to the user' (($hostTxt2 -match $userPick) -and ($hostTxt2 -match 'automation\.browser')) 'host-control still picks for the user'
+$profTxt3 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\profile.md'), [System.Text.Encoding]::UTF8)
+Check 'profile records automation.browser' (($profTxt3 -match 'automation\.browser') -and ($profTxt3 -match $userPick)) 'profile has no browser choice'
+$skillTxt3 = [System.IO.File]::ReadAllText((Join-Path $repo 'SKILL.md'), [System.Text.Encoding]::UTF8)
+Check 'SKILL points at the browser choice' (($skillTxt3 -match 'automation\.browser') -and ($skillTxt3 -match $userPick)) 'SKILL.md still auto-picks'
+$qcTxt = [System.IO.File]::ReadAllText((Join-Path $repo 'references\qc-checklist.md'), [System.Text.Encoding]::UTF8)
+Check 'QC checks the browser was the user pick' ($qcTxt -match 'automation\.browser') 'QC has no browser gate'
+$sampleTxt = [System.IO.File]::ReadAllText((Join-Path $repo 'examples\release.config.sample.json'), [System.Text.Encoding]::UTF8)
+Check 'the sample config shows the browser key' ($sampleTxt -match '"browser"') 'sample lacks browser key'
+
+Write-Output '--- 30. release folder: custom path or inside the skill, user picks ---'
+$pathDir = Join-Path ([System.IO.Path]::GetTempPath()) 'ncm-smoke-g30'
+if (Test-Path -LiteralPath $pathDir) { Remove-Item -LiteralPath $pathDir -Recurse -Force }
+New-Item -ItemType Directory -Path $pathDir -Force | Out-Null
+function New-PathCfg([string]$name, $pathsBlock) {
+    $obj = [ordered]@{
+        artist = 'Tester'
+        account = [ordered]@{ verified = $true; ai_agreement_accepted = $false }
+        defaults = [ordered]@{
+            language = $langOk; genre = $genreOk; ai_work = $false; ai_tool = ''
+            song_type = 'original'; version = 'studio'; publish_timing = 'now'
+            license = $licOk; expected_lyric_lines = 0
+        }
+        release = [ordered]@{ unit = 'single'; name = 'SmokeEP'; cover = 'cover.jpg'; schedule = 'once'; batch_size = 1 }
+        tracks = @([ordered]@{ title = 'Track01'; mood = @($moodOk); scene = @($sceneOk) })
+        notes_template = 'note'
+    }
+    if ($null -ne $pathsBlock) { $obj['paths'] = $pathsBlock }
+    $p = Join-Path $pathDir $name
+    Write-JsonFile $p ($obj | ConvertTo-Json -Depth 8)
+    return $p
+}
+$noPaths = New-PathCfg 'paths-none.json' $null
+$noPathsOut = (& (Join-Path $scripts 'check-config.ps1') -Config $noPaths 2>&1 | Out-String)
+Check 'a missing paths block only warns' (($LASTEXITCODE -eq 0) -and ($noPathsOut -match 'where the releases should live')) "exit=$LASTEXITCODE"
+
+$customOk = New-PathCfg 'paths-custom.json' ([ordered]@{ mode = 'custom'; root = 'D:\Music\lib' })
+$customOut = (& (Join-Path $scripts 'check-config.ps1') -Config $customOk 2>&1 | Out-String)
+Check 'an absolute custom folder passes' (($LASTEXITCODE -eq 0) -and ($customOut -match 'custom: D:\\Music\\lib')) "exit=$LASTEXITCODE"
+
+$relative = New-PathCfg 'paths-relative.json' ([ordered]@{ mode = 'custom'; root = 'my-music' })
+$relativeOut = (& (Join-Path $scripts 'check-config.ps1') -Config $relative 2>&1 | Out-String)
+Check 'a relative folder is refused' (($LASTEXITCODE -eq 2) -and ($relativeOut -match 'must be an absolute path')) "exit=$LASTEXITCODE"
+
+$skillOk = New-PathCfg 'paths-skill.json' ([ordered]@{ mode = 'skill' })
+$skillOut = (& (Join-Path $scripts 'check-config.ps1') -Config $skillOk 2>&1 | Out-String)
+Check 'the skill folder mode passes' (($LASTEXITCODE -eq 0) -and ($skillOut -match 'releases')) "exit=$LASTEXITCODE"
+
+$skillWithRoot = New-PathCfg 'paths-skill-root.json' ([ordered]@{ mode = 'skill'; root = 'D:\Music\lib' })
+$skillRootOut = (& (Join-Path $scripts 'check-config.ps1') -Config $skillWithRoot 2>&1 | Out-String)
+Check 'a root next to mode skill only warns' (($LASTEXITCODE -eq 0) -and ($skillRootOut -match 'ignored when mode is skill')) "exit=$LASTEXITCODE"
+
+$badMode = New-PathCfg 'paths-badmode.json' ([ordered]@{ mode = 'somewhere'; root = 'D:\Music\lib' })
+$badModeOut = (& (Join-Path $scripts 'check-config.ps1') -Config $badMode 2>&1 | Out-String)
+Check 'an unknown mode is refused' (($LASTEXITCODE -eq 2) -and ($badModeOut -match 'must be one of: custom / skill')) "exit=$LASTEXITCODE"
+
+$manifestSrc = [System.IO.File]::ReadAllText((Join-Path $scripts 'install-manifest.ps1'), [System.Text.Encoding]::UTF8)
+Check 'install-manifest ignores the releases folder' ($manifestSrc -match "'releases'") 'releases not skipped by the manifest scan'
+$gitignoreSrc = [System.IO.File]::ReadAllText((Join-Path $repo '.gitignore'), [System.Text.Encoding]::UTF8)
+Check '.gitignore ignores the releases folder' ($gitignoreSrc -match 'releases/') 'releases not git-ignored'
+$profPaths = [System.IO.File]::ReadAllText((Join-Path $repo 'references\profile.md'), [System.Text.Encoding]::UTF8)
+Check 'profile documents the folder choice' (($profPaths -match 'paths\.mode') -and ($profPaths -match 'paths\.root')) 'profile lacks the paths choice'
+$wfPaths = [System.IO.File]::ReadAllText((Join-Path $repo 'references\workflow.md'), [System.Text.Encoding]::UTF8)
+Check 'workflow ties LIB_ROOT to the choice' ($wfPaths -match 'paths\.mode') 'workflow still assumes one fixed root'
+
+Write-Output '--- 31. no 7z anywhere; the cache choice is validated ---'
+Check 'scripts/find-7z.ps1 is gone' (-not (Test-Path -LiteralPath (Join-Path $scripts 'find-7z.ps1'))) 'find-7z.ps1 still shipped'
+$pkgSrc = [System.IO.File]::ReadAllText((Join-Path $scripts 'package-release.ps1'), [System.Text.Encoding]::UTF8)
+Check 'package-release has no 7z switches' (($pkgSrc -notmatch "'7z'") -and ($pkgSrc -notmatch 'SevenZip') -and ($pkgSrc -notmatch 'ZipFallback')) 'a 7z switch survived'
+Check 'package-release knows the cache folder' (($pkgSrc -match 'CacheDir') -and ($pkgSrc -notmatch 'GetTempPath')) 'packaging still stages in %TEMP%'
+$docOut2 = (& (Join-Path $scripts 'doctor.ps1') 2>&1 | Out-String)
+Check 'doctor reports no archiver at all' (($docOut2 -notmatch '(?m)^(OK|WARN|INFO)\s+7z') -and ($docOut2 -match '(?m)^OK\s+cache')) 'doctor still checks 7z or skips cache'
+$docHits = @()
+foreach ($doc in @(Get-ChildItem -LiteralPath $repo -Recurse -File -Include '*.md' |
+                   Where-Object { $_.FullName -notmatch '\\(releases|cache)\\' })) {
+    $text = [System.IO.File]::ReadAllText($doc.FullName, [System.Text.Encoding]::UTF8)
+    # The changelog is a record of what happened; the operating text is what must stay clean.
+    if ($doc.Name -eq 'README.md') {
+        $cut = $text.IndexOf('## ')
+        while ($cut -ge 0 -and -not $text.Substring($cut, [Math]::Min(20, $text.Length - $cut)).StartsWith('## ')) { $cut = -1 }
+        $mark = $text.IndexOf('## 变更记录')
+        if ($mark -gt 0) { $text = $text.Substring(0, $mark) }
+    }
+    if ($text -match '7z|7-Zip') { $docHits += $doc.FullName }
+}
+Check 'no operating doc mentions 7z any more' ($docHits.Count -eq 0) ("still mentioned in: " + ($docHits -join ', '))
+
+$cacheSkillCfg = New-PathCfg 'cache-skill.json' ([ordered]@{ mode = 'skill'; cache = 'skill' })
+$cacheSkillOut = (& (Join-Path $scripts 'check-config.ps1') -Config $cacheSkillCfg 2>&1 | Out-String)
+Check 'paths.cache skill is accepted' (($LASTEXITCODE -eq 0) -and ($cacheSkillOut -match 'paths.cache')) "exit=$LASTEXITCODE"
+$cacheAbsCfg = New-PathCfg 'cache-abs.json' ([ordered]@{ mode = 'skill'; cache = 'D:\scratch' })
+$cacheAbsOut = (& (Join-Path $scripts 'check-config.ps1') -Config $cacheAbsCfg 2>&1 | Out-String)
+Check 'an absolute paths.cache is accepted' (($LASTEXITCODE -eq 0) -and ($cacheAbsOut -match 'custom: D:\\scratch')) "exit=$LASTEXITCODE"
+$cacheRelCfg = New-PathCfg 'cache-rel.json' ([ordered]@{ mode = 'skill'; cache = 'scratch' })
+$cacheRelOut = (& (Join-Path $scripts 'check-config.ps1') -Config $cacheRelCfg 2>&1 | Out-String)
+Check 'a relative paths.cache is refused' (($LASTEXITCODE -eq 2) -and ($cacheRelOut -match 'must be skill or an absolute path')) "exit=$LASTEXITCODE"
+$cacheAbsentCfg = New-PathCfg 'cache-none.json' ([ordered]@{ mode = 'skill' })
+$cacheAbsentOut = (& (Join-Path $scripts 'check-config.ps1') -Config $cacheAbsentCfg 2>&1 | Out-String)
+Check 'a missing paths.cache only warns' (($LASTEXITCODE -eq 0) -and ($cacheAbsentOut -match 'defaults to <skill>\\cache')) "exit=$LASTEXITCODE"
+
+$pruneSrc = [System.IO.File]::ReadAllText((Join-Path $scripts 'prune-workdir.ps1'), [System.Text.Encoding]::UTF8)
+Check 'prune-workdir can sweep the cache on request' ($pruneSrc -match 'IncludeCache') 'no -IncludeCache switch'
+
+Write-Output '--- 33. desktop and channel are the user pick, never an agent default ---'
+$deskMissing = New-AutoCfg 'auto-desktop-missing.json' @{ input = 'controls' }
+$deskMissingOut = (& (Join-Path $scripts 'check-config.ps1') -Config $deskMissing 2>&1 | Out-String)
+Check 'a missing desktop key only warns' (($LASTEXITCODE -eq 0) -and ($deskMissingOut -match 'ask the user')) "exit=$LASTEXITCODE"
+Check 'a missing desktop key is never reported as OK' ($deskMissingOut -notmatch '(?m)^OK\s+automation\.desktop') 'desktop silently accepted'
+
+$deskCurrent = New-AutoCfg 'auto-desktop-current.json' @{ desktop = 'current'; input = 'controls' }
+$deskCurrentOut = (& (Join-Path $scripts 'check-config.ps1') -Config $deskCurrent 2>&1 | Out-String)
+Check 'desktop=current is accepted' (($LASTEXITCODE -eq 0) -and ($deskCurrentOut -match 'OK\s+automation\.desktop\s+current')) "exit=$LASTEXITCODE"
+
+$deskOther = New-AutoCfg 'auto-desktop-other.json' @{ desktop = 'other'; input = 'pointer' }
+$deskOtherOut = (& (Join-Path $scripts 'check-config.ps1') -Config $deskOther 2>&1 | Out-String)
+Check 'desktop=other is accepted' (($LASTEXITCODE -eq 0) -and ($deskOtherOut -match 'OK\s+automation\.desktop\s+other')) "exit=$LASTEXITCODE"
+Check 'desktop=other demands the three proofs' ($deskOtherOut -match 'never create a desktop yourself') 'no proof rule for another desktop'
+
+$deskBad = New-AutoCfg 'auto-desktop-bad.json' @{ desktop = 'virtual'; input = 'controls' }
+$deskBadOut = (& (Join-Path $scripts 'check-config.ps1') -Config $deskBad 2>&1 | Out-String)
+Check 'an unknown desktop value is rejected' (($LASTEXITCODE -eq 2) -and ($deskBadOut -match 'must be one of: current / other')) "exit=$LASTEXITCODE"
+
+$hostTxt4 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\host-control.md'), [System.Text.Encoding]::UTF8)
+Check 'host-control says the desktop has no default' ($hostTxt4 -match '没有默认值') 'desktop still has an agent default'
+Check 'host-control offers both desktop options in one question' (($hostTxt4 -match '现在看的这个桌面') -and ($hostTxt4 -match '另开一个桌面')) 'desktop question incomplete'
+Check 'host-control names the three channels as the user would say them' (($hostTxt4 -match '控件') -and ($hostTxt4 -match '键鼠') -and ($hostTxt4 -match '自动化')) 'channel names unclear'
+Check 'host-control says the channel has no default' ([regex]::Matches($hostTxt4, '没有默认值').Count -ge 2) 'channel still defaults to controls'
+
+$profTxt4 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\profile.md'), [System.Text.Encoding]::UTF8)
+Check 'profile asks for the desktop before touching the page' (($profTxt4 -match 'automation\.desktop') -and ($profTxt4 -match '没有默认值')) 'profile lacks the desktop question'
+Check 'profile lists all three channels as choices' (($profTxt4 -match '1 控件') -and ($profTxt4 -match '2 键鼠') -and ($profTxt4 -match '3 自动化')) 'profile channel list incomplete'
+
+$skillTxt4 = [System.IO.File]::ReadAllText((Join-Path $repo 'SKILL.md'), [System.Text.Encoding]::UTF8)
+Check 'SKILL states the desktop is the user pick' (($skillTxt4 -match 'automation\.desktop') -and ($skillTxt4 -match '没有默认值')) 'SKILL skips the desktop question'
+
+$qcTxt4 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\qc-checklist.md'), [System.Text.Encoding]::UTF8)
+Check 'QC gates the desktop and the channel' (($qcTxt4 -match 'automation\.desktop') -and ($qcTxt4 -match 'automation\.input')) 'QC has no automation gate'
+
+$qsTxt = [System.IO.File]::ReadAllText((Join-Path $repo 'QUICKSTART-single.md'), [System.Text.Encoding]::UTF8)
+Check 'QUICKSTART repeats the two automation questions' (($qsTxt -match 'automation') -and ($qsTxt -match '没有默认值')) 'QUICKSTART silent on desktop and channel'
+Write-Output '--- 34. the docs tell the same story as their own headings ---'
+$profTxt5 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\profile.md'), [System.Text.Encoding]::UTF8)
+$profHead5 = ([regex]::Match($profTxt5, '(?m)^## §1 .+$')).Value
+$profRows5 = [regex]::Matches($profTxt5, '(?m)^\| \d+ \|').Count
+Check 'profile §1 heading matches the number of questions it lists' ($profHead5 -match '五' -and $profRows5 -eq 5) "heading=$profHead5 rows=$profRows5"
+Check 'profile says to ask all of them in one go' ($profTxt5 -match '一次问完五条') 'profile tells the agent to ask piecemeal'
+
+$hostTxt5 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\host-control.md'), [System.Text.Encoding]::UTF8)
+$hostHead5 = ([regex]::Match($hostTxt5, '(?m)^## §4\.5 .+$')).Value
+$chanRows5 = [regex]::Matches($hostTxt5, '(?m)^\| [123] (控件|键鼠|自动化)').Count
+Check 'host-control §4.5 heading does not promise a fourth channel' ($hostHead5 -notmatch '四通道' -and $chanRows5 -eq 3) "heading=$hostHead5 channels=$chanRows5"
+Check 'host-control keeps the hand-off outside the three channels' ($hostTxt5 -match '(?m)^\| 4 交给人') 'the hand-off row is gone'
+
+$skillVer5 = ([regex]::Match([System.IO.File]::ReadAllText((Join-Path $repo 'SKILL.md'), [System.Text.Encoding]::UTF8), '(?m)^version:\s*(\S+)\s*$')).Groups[1].Value
+$readmeVer5 = ([regex]::Match([System.IO.File]::ReadAllText((Join-Path $repo 'README.md'), [System.Text.Encoding]::UTF8), '(?m)^\|\s*\**(\d+\.\d+\.\d+)\**\s*\|')).Groups[1].Value
+Check 'SKILL version equals the newest README changelog row' ($skillVer5 -ne '' -and $skillVer5 -eq $readmeVer5) "skill=$skillVer5 readme=$readmeVer5"
+
+$mdBad5 = @()
+foreach ($doc in Get-ChildItem -LiteralPath (Join-Path $repo 'references') -Filter *.md) {
+    $txt5 = [System.IO.File]::ReadAllText($doc.FullName, [System.Text.Encoding]::UTF8)
+    if ($txt5.Length -eq 0) { $mdBad5 += $doc.Name }
+}
+Check 'no reference doc is empty' ($mdBad5.Count -eq 0) ($mdBad5 -join ', ')
+
+$enum5 = Get-Content -LiteralPath (Join-Path $repo 'assets\platform-enums.json') -Raw -Encoding utf8 | ConvertFrom-Json
+$optCount5 = @($enum5.optional_fields.PSObject.Properties).Count
+Check 'platform-enums still carries the optional-field list' ($optCount5 -ge 7) "optional fields=$optCount5"
+Write-Output '---'
+Write-Output ("RESULT: {0} passed, {1} failed" -f $pass, $fail)
+if ($fail -gt 0) { exit 1 }
+Write-Output 'ALL CHECKS PASSED'
+exit 0

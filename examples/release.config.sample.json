@@ -1,0 +1,57 @@
+{
+  "_comment": "发布配方样例（已脱敏）。复制到仓库之外使用：<LIB_ROOT>\\.ncm\\release.config.json；含账号信息，不要提交到 git。expected_lyric_lines 填「这首实际唱了多少行」，check-config 会拿它跟 txt 行数交叉核对。",
+  "artist": "<ARTIST>",
+  "account": {
+    "verified": true,
+    "ai_agreement_accepted": true
+  },
+  "defaults": {
+    "language": "<LANGUAGE>",
+    "genre": "<GENRE>",
+    "ai_work": true,
+    "ai_tool": "<AI_TOOL>",
+    "song_type": "<SONG_TYPE>",
+    "version": "<VERSION>",
+    "publish_timing": "<PUBLISH_TIMING>",
+    "license": "<LICENSE>",
+    "expected_lyric_lines": 21,
+    "fill_credits": true,
+    "artist_mode": "keep"
+  },
+  "optional": {
+    "producer_note": { "mode": "ai" },
+    "alias": { "mode": "blank" },
+    "instrumental_upload": { "mode": "blank" },
+    "originality_proof": { "mode": "blank" },
+    "material": { "mode": "blank" },
+    "campaign": { "mode": "blank" },
+    "related_beat": { "mode": "blank" }
+  },
+  "release": {
+    "unit": "album",
+    "name": "<RELEASE_NAME>",
+    "cover": "<LIB_ROOT>\\<RELEASE>\\cover.jpg",
+    "cover_source": "ai", "cover_tool": "<COVER_TOOL>",
+    "schedule": "once",
+    "batch_size": 10
+  },
+  "tracks": [
+    {
+      "title": "<TITLE-A>",
+      "wav": "<LIB_ROOT>\\<RELEASE>\\<TITLE-A>\\<TITLE-A>.wav",
+      "lyrics": "<LIB_ROOT>\\<RELEASE>\\<TITLE-A>\\<TITLE-A>.txt",
+      "mood": ["<MOOD_1>"],
+      "scene": ["<SCENE_1>"]
+    },
+    {
+      "title": "<TITLE-B>",
+      "wav": "<LIB_ROOT>\\<RELEASE>\\<TITLE-B>\\<TITLE-B>.wav",
+      "lyrics": "<LIB_ROOT>\\<RELEASE>\\<TITLE-B>\\<TITLE-B>.txt",
+      "mood": ["<MOOD_2>"],
+      "scene": ["<SCENE_2>"]
+    }
+  ],
+  "paths": { "mode": "skill", "cache": "skill" },
+  "automation": { "desktop": "current", "input": "controls", "browser": "<BROWSER_PICKED_BY_USER>" },
+  "notes_template": "<整批统一的站内笔记文案模板>"
+}

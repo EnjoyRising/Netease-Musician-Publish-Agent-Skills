@@ -1,0 +1,50 @@
+{
+  "_comment": "非 AI 标注样例（已脱敏）。用法与 release.config.sample.json 相同，差别只有三处：ai_work=false、ai_tool 留空、account.ai_agreement_accepted 可以是 false。check-config 对这种配置退 0 并输出 not AI: the AI agreement is not involved, flow continues —— 标不标 AI 是用户的选择，不标不等于不能发。",
+  "artist": "<ARTIST>",
+  "account": {
+    "verified": true,
+    "ai_agreement_accepted": false
+  },
+  "defaults": {
+    "language": "<LANGUAGE>",
+    "genre": "<GENRE>",
+    "ai_work": false,
+    "ai_tool": "",
+    "song_type": "<SONG_TYPE>",
+    "version": "<VERSION>",
+    "publish_timing": "<PUBLISH_TIMING>",
+    "license": "<LICENSE>",
+    "expected_lyric_lines": 10,
+    "fill_credits": true,
+    "artist_mode": "keep"
+  },
+  "optional": {
+    "producer_note": { "mode": "ai" },
+    "alias": { "mode": "blank" },
+    "instrumental_upload": { "mode": "blank" },
+    "originality_proof": { "mode": "blank" },
+    "material": { "mode": "blank" },
+    "campaign": { "mode": "blank" },
+    "related_beat": { "mode": "blank" }
+  },
+  "release": {
+    "unit": "single",
+    "name": "<RELEASE_NAME>",
+    "cover": "<LIB_ROOT>\\<RELEASE>\\cover.jpg",
+    "cover_source": "user",
+    "schedule": "once",
+    "batch_size": 1
+  },
+  "tracks": [
+    {
+      "title": "<TITLE-A>",
+      "wav": "<LIB_ROOT>\\<RELEASE>\\<TITLE-A>\\<TITLE-A>.wav",
+      "lyrics": "<LIB_ROOT>\\<RELEASE>\\<TITLE-A>\\<TITLE-A>.txt",
+      "mood": ["<MOOD_1>"],
+      "scene": ["<SCENE_1>"]
+    }
+  ],
+  "paths": { "mode": "skill", "cache": "skill" },
+  "automation": { "desktop": "current", "input": "controls", "browser": "<BROWSER_PICKED_BY_USER>" },
+  "notes_template": "<整批统一的站内笔记文案模板>"
+}

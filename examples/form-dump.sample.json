@@ -1,0 +1,36 @@
+{
+  "_comment": "页面检查点样例（脱敏）。每批填完表、点下一步之前写一份，断线恢复时与 release.config.json 对账：scripts/diff-form.ps1 -Dump <this> -Config <config> -Manifest <manifest.csv>。字段名必须与 config 的 defaults 对齐。",
+  "release": "<RELEASE_NAME>",
+  "saved_at": "<ISO-8601>",
+  "container": {
+    "album_id": "<ALBUM_ID>",
+    "type": "Single | EP | 专辑 | 精选集 | 合集 | DEMO",
+    "description_filled": true
+  },
+  "fields": {
+    "language": "<LANGUAGE>",
+    "genre": "<GENRE>",
+    "ai_work": true,
+    "ai_tool": "<AI_TOOL>",
+    "song_type": "<SONG_TYPE>",
+    "version": "<VERSION>",
+    "license": "<LICENSE>"
+  },
+  "tracks": [
+    {
+      "title": "<TITLE-A>",
+      "lyric_lines": 21,
+      "filled": true,
+      "credits_done": true,
+      "cover_saved": true
+    },
+    {
+      "title": "<TITLE-B>",
+      "lyric_lines": 18,
+      "filled": false,
+      "credits_done": false,
+      "cover_saved": true
+    }
+  ],
+  "notes": "<本批站内笔记文案>"
+}

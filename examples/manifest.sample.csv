@@ -1,0 +1,3 @@
+"Title","FileName","BPM","Instrument","Mood","LyricLines","LyricPreview","HasWav","WavPath","TxtPath"
+"<TITLE-A>","<TITLE-A>","88","piano, strings","warm, calm","4","line1 / line2","True","<LIB_ROOT>\<RELEASE>\<TITLE-A>\<TITLE-A>.wav","<LIB_ROOT>\<RELEASE>\<TITLE-A>\<TITLE-A>.txt"
+"<TITLE-B>","<TITLE-B>","96","synth, drums","bright, night","8","line1 / line2","True","<LIB_ROOT>\<RELEASE>\<TITLE-B>\<TITLE-B>.wav","<LIB_ROOT>\<RELEASE>\<TITLE-B>\<TITLE-B>.txt"
