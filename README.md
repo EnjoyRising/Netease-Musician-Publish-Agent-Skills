@@ -14,6 +14,7 @@
 </p>
 
 ---
+<img width="1280" height="640" alt="netease-cloud-music-icon-1280x640" src="https://github.com/user-attachments/assets/a418f828-0013-4799-bbd4-ec66927d093f" />
 
 ## 这是什么
 
