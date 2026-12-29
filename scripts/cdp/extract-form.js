@@ -76,11 +76,19 @@
   const aiTool = aiToolCustom || aiToolSel;
 
   const singerRow = rowOf('歌手名');
-  const singers = choices(singerRow);
+  // 歌手名不是 selection choice，而是预填的胶囊标签 .u-artist-tag（title = 名字），
+  // 输入框本身是空的 —— 只读 input.value / selection__choice 会把已填的署名读成空。
+  const singers = [
+    ...choices(singerRow),
+    ...(singerRow ? [...singerRow.querySelectorAll('.u-artist-tag')] : [])
+      .map((c) => T(c.getAttribute('title') || c.innerText))
+      .filter(Boolean)
+  ];
 
   const creditsRow = rowOf('作词');
   const creditsDone = creditsRow
-    ? [...creditsRow.querySelectorAll('input')].some((i) => T(i.value))
+    ? [...creditsRow.querySelectorAll('input')].some((i) => T(i.value)) ||
+      creditsRow.querySelectorAll('.u-artist-tag').length > 0
     : false;
 
   const notesEl = [...document.querySelectorAll('textarea')]

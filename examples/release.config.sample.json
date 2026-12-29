@@ -11,13 +11,16 @@
     "ai_work": true,
     "ai_tool": "<AI_TOOL>",
     "ai_tool_mode": "enum",
-    "song_type": "<SONG_TYPE>",
-    "version": "<VERSION>",
-    "publish_timing": "<PUBLISH_TIMING>",
+
     "license": "<LICENSE>",
     "expected_lyric_lines": 21,
     "fill_credits": true,
     "artist_mode": "keep"
+  },
+  "fill": {
+    "song_type": { "mode": "ai" },
+    "version": { "mode": "blank" },
+    "publish_timing": { "mode": "ai" }
   },
   "optional": {
     "producer_note": { "mode": "ai" },

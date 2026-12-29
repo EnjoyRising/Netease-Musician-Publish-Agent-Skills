@@ -161,6 +161,13 @@ $keys = @('language', 'genre', 'ai_work', 'ai_tool', 'song_type', 'version', 'li
 foreach ($k in $keys) {
     if (-not (Has-Prop $dumpObj.fields $k)) { continue }
     $want = $cfgObj.defaults.$k
+    # A fillable field with mode blank / ai has nothing to compare: blank means the
+    # form default is the answer, ai means the agent drafts one later. Only a literal
+    # under defaults or a custom value under fill is brought to the form.
+    if (($null -eq $want) -or ([string]$want).Trim() -eq '') {
+        $want = $null
+        if ($cfgObj.fill -and $cfgObj.fill.$k -and [string]$cfgObj.fill.$k.mode -eq 'custom') { $want = [string]$cfgObj.fill.$k.value }
+    }
     $got  = $dumpObj.fields.$k
     if ($null -eq $want -and $null -eq $got) { continue }
     if ((Norm $want) -ne (Norm $got)) {

@@ -35,6 +35,15 @@
     listed as ONLY-HERE and removed only with -Prune), run git, or write anything
     outside the target.
 
+    Every completed check leaves a verdict in cache\update\state.json. That file exists
+    for one reason: a skill that runs several times a day must not hit the network on
+    every start, and must not nag about the same release twice. -MaxAgeHours N reuses
+    the stored verdict when the check is younger than N hours (no request is made);
+    -MarkPrompted / -MarkSkipped record that the user was told about a version, and
+    whether they asked to skip it. The file is never part of the manifest, so it can
+    neither be diffed nor shipped; a failed check (exit 3) is not stored, because
+    "unreachable" is not a verdict and should not suppress the next attempt.
+
     Target guardrails (a copy is only ever updated in place, never a repository):
       1. the target must look like <anything>\.skills\<name>
       2. a target containing .git (a directory, or a worktree's .git file) is refused
@@ -81,8 +90,26 @@
 .PARAMETER Json
     Emit one JSON object instead of the human report.
 
+.PARAMETER MaxAgeHours
+    Reuse the stored verdict when the last check is younger than this many hours: no
+    request, same exit code, and the file list is replaced by a note. 0 forces a real
+    check. Ignored by -Apply, which always needs the current file list.
+
+.PARAMETER MarkPrompted
+    Record that the user was told about this upstream version. Only bookkeeping: no
+    network, exit 0. Call it after the prompt, so the same version is not announced
+    again on the next run.
+
+.PARAMETER MarkSkipped
+    Record that the user chose to stay on the current version for this release. The
+    skill layer is expected to stop offering that version, and to offer the next one.
+
 .EXAMPLE
     pwsh ./scripts/update.ps1 -Check
+.EXAMPLE
+    pwsh ./scripts/update.ps1 -Check -MaxAgeHours 24
+.EXAMPLE
+    pwsh ./scripts/update.ps1 -MarkPrompted 1.19.0
 .EXAMPLE
     pwsh ./scripts/update.ps1 -Apply
 .EXAMPLE
@@ -100,6 +127,9 @@ param(
     [string]$Ref = 'main',
     [string[]]$DenyPath = @(),
     [string]$Token = '',
+    [int]$MaxAgeHours = -1,
+    [string]$MarkPrompted = '',
+    [string]$MarkSkipped = '',
     [switch]$Json
 )
 
@@ -108,6 +138,10 @@ $ProgressPreference = 'SilentlyContinue'
 
 if ($Check -and $Apply) {
     Write-Output 'ERROR: -Check and -Apply are different promises; pick one'
+    exit 2
+}
+if (($MarkPrompted -or $MarkSkipped) -and ($Check -or $Apply)) {
+    Write-Output 'ERROR: -MarkPrompted / -MarkSkipped are bookkeeping only; run them without -Check or -Apply'
     exit 2
 }
 $mode = if ($Apply) { 'apply' } else { 'check' }
@@ -166,9 +200,36 @@ function Get-RequestHeaders {
     return $h
 }
 
+function Test-TransientFailure($err) {
+    # Decides whether a failed request is worth repeating. The distinction is the whole
+    # point: a timeout is a maybe, a 404 is an answer, and a wrong token will stay wrong.
+    # "No release page yet" arrives as 404, so retrying it would only delay the answer by
+    # two sleeps and still end in the same place.
+    $code = 0
+    try { $code = [int]$err.Exception.Response.StatusCode } catch { $code = 0 }
+    if ($code -ge 400 -and $code -lt 500) { return $false }
+    return $true
+}
+
 function Get-RemoteText([string]$url) {
-    $resp = Invoke-WebRequest -Uri $url -Headers (Get-RequestHeaders) -UseBasicParsing -TimeoutSec 25
-    return $resp.Content
+    # Same reason as Get-RemoteFile: raw.githubusercontent.com drops connections under
+    # load, and this is the request every start makes. A cold DNS/TLS handshake once
+    # blew the 25s budget and turned a perfectly good copy into "unreachable" for the
+    # rest of that run -- one attempt was never enough.
+    $attempt = 0
+    while ($true) {
+        $attempt++
+        try {
+            $resp = Invoke-WebRequest -Uri $url -Headers (Get-RequestHeaders) -UseBasicParsing -TimeoutSec 25
+            return $resp.Content
+        } catch {
+            if ((Test-TransientFailure $_) -and ($attempt -lt 3)) {
+                Start-Sleep -Milliseconds (500 * $attempt)
+                continue
+            }
+            throw
+        }
+    }
 }
 
 function Get-RemoteFile([string]$url, [string]$dest) {
@@ -206,6 +267,83 @@ function Assert-Inside([string]$root, [string]$path) {
     return $full
 }
 
+# ---- the remembered verdict -------------------------------------------------------
+function Get-StatePath([string]$root) {
+    # cache\ is the one place a copy is allowed to evolve at runtime: it is excluded
+    # from the manifest, so nothing here can be shipped or diffed by accident.
+    return (Join-Path $root 'cache\update\state.json')
+}
+
+function New-UpdateState {
+    return [ordered]@{
+        last_check_utc    = ''
+        last_check_epoch  = [int64]0
+        local_version     = ''
+        remote_version    = ''
+        release_tag       = ''
+        release_state     = ''
+        verdict           = ''
+        exit_code         = 0
+        changed           = 0
+        prompted_versions = @()
+        skipped_versions  = @()
+        last_prompt_utc   = ''
+    }
+}
+
+function Merge-UpdateState($st) {
+    $s = New-UpdateState
+    if ($st) {
+        foreach ($k in @($s.Keys)) {
+            if ($null -ne $st.$k) { $s[$k] = $st.$k }
+        }
+    }
+    $s.prompted_versions = @(@($s.prompted_versions) | Where-Object { $_ } | ForEach-Object { [string]$_ })
+    $s.skipped_versions = @(@($s.skipped_versions) | Where-Object { $_ } | ForEach-Object { [string]$_ })
+    return $s
+}
+
+function Read-UpdateState([string]$root) {
+    $p = Get-StatePath $root
+    if (-not (Test-Path -LiteralPath $p)) { return $null }
+    try { return ([System.IO.File]::ReadAllText($p, [System.Text.Encoding]::UTF8) | ConvertFrom-Json) } catch { return $null }
+}
+
+function Write-UpdateState([string]$root, $state) {
+    $p = Assert-Inside $root (Get-StatePath $root)
+    $dir = Split-Path -Parent $p
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    [System.IO.File]::WriteAllText($p, ($state | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding $false))
+    return $p
+}
+
+function Format-UtcText($v) {
+    # ConvertFrom-Json turns an ISO string back into a DateTime, and printing that
+    # yields the machine's local format. Normalise on the way out and on the way in,
+    # or the state file drifts into "12/29/2026 12:40:41" the first time it round-trips.
+    if (-not $v) { return '' }
+    try { return ([datetime]$v).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') } catch { return [string]$v }
+}
+
+function Format-ReleaseLine($r) {
+    # One place decides how the release page is described. A cached verdict and a fresh
+    # one therefore read identically, and "no release" can never again be printed with
+    # the same word as "could not read the release".
+    if ($r.release_tag) { return ('RELEASE  {0} {1}' -f $r.release_tag, $r.release_asset).TrimEnd() }
+    switch ([string]$r.release_state) {
+        'absent' {
+            return 'RELEASE  [no release page: this repo has published none]'
+        }
+        'unreadable' {
+            $why = if ($r.release_error) { [string]$r.release_error } else { 'reason not recorded' }
+            return ('RELEASE  [unreadable: {0}]' -f $why)
+        }
+        default {
+            return 'RELEASE  [not read: the repository answer decided this run]'
+        }
+    }
+}
+
 # ---- guardrails: an installed copy is never a repository -------------------------
 if (-not $Target) { $Target = Split-Path -Parent $PSScriptRoot }
 if (-not (Test-Path -LiteralPath $Target)) {
@@ -236,6 +374,37 @@ if (-not $localVersion) {
     exit 2
 }
 
+# ---- bookkeeping: who has already been told about what ----------------------------
+# Kept out of the network path on purpose. The skill layer says the version out loud,
+# then calls this, so the next run in the same day stays quiet about the same release.
+if ($MarkPrompted -or $MarkSkipped) {
+    $prev = Merge-UpdateState (Read-UpdateState $full)
+    $sv = New-UpdateState
+    foreach ($k in @($prev.Keys)) { $sv[$k] = $prev[$k] }
+    $nowText = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $sv.last_check_utc = (Format-UtcText $sv.last_check_utc)
+    $sv.last_prompt_utc = (Format-UtcText $sv.last_prompt_utc)
+    if ($MarkPrompted) {
+        $v = $MarkPrompted.Trim().TrimStart('vV')
+        if ($sv.prompted_versions -notcontains $v) { $sv.prompted_versions = @(@($sv.prompted_versions) + $v) }
+        $sv.last_prompt_utc = $nowText
+    }
+    if ($MarkSkipped) {
+        $v = $MarkSkipped.Trim().TrimStart('vV')
+        if ($sv.skipped_versions -notcontains $v) { $sv.skipped_versions = @(@($sv.skipped_versions) + $v) }
+    }
+    try {
+        $statePath = Write-UpdateState $full $sv
+    } catch {
+        Write-Output ('ERROR: could not write the state file: ' + $_.Exception.Message)
+        exit 2
+    }
+    Write-Output ('STATE    ' + $statePath)
+    Write-Output ('PROMPTED ' + (@($sv.prompted_versions) -join ', '))
+    Write-Output ('SKIPPED  ' + (@($sv.skipped_versions) -join ', '))
+    exit 0
+}
+
 # ---- upstream: repository files ---------------------------------------------------
 $rawBase = ('https://raw.githubusercontent.com/{0}/{1}/{2}/' -f $Owner, $Repo, $Ref)
 $report = [ordered]@{
@@ -247,6 +416,7 @@ $report = [ordered]@{
     repo_error      = ''
     release_tag     = ''
     release_asset   = ''
+    release_state   = ''
     release_error   = ''
     target_version  = ''
     verdict         = ''
@@ -254,6 +424,42 @@ $report = [ordered]@{
     missing_local   = @()
     extra_local     = @()
     notes           = @()
+}
+
+# ---- a fresh enough verdict needs no network --------------------------------------
+# The point of this branch is silence, not speed: a skill that starts four times a day
+# would otherwise ask GitHub four times and could announce the same release four times.
+if ($MaxAgeHours -ge 0 -and -not $Apply) {
+    $cs = Read-UpdateState $full
+    if ($cs -and $cs.last_check_epoch) {
+        $ageH = ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - [int64]$cs.last_check_epoch) / 3600.0
+        if ($ageH -ge 0 -and $ageH -le [double]$MaxAgeHours) {
+            $report.repo_version = [string]$cs.remote_version
+            $report.release_tag = [string]$cs.release_tag
+            $report.release_state = [string]$cs.release_state
+            $report.target_version = [string]$cs.remote_version
+            $report.verdict = [string]$cs.verdict
+            $report['cached'] = $true
+            $report['cached_age_hours'] = [math]::Round($ageH, 1)
+            if ([int]$cs.changed -gt 0) {
+                $report.notes += ('cached verdict: {0} file(s) differed when the check ran; -MaxAgeHours 0 fetches the list' -f [int]$cs.changed)
+            }
+            $report.notes += ('from cache: checked {0} ({1}h ago), no request was made' -f (Format-UtcText $cs.last_check_utc), [math]::Round($ageH, 1))
+            if ($Json) {
+                $report | ConvertTo-Json -Depth 6
+            } else {
+                Write-Output ('TARGET   ' + $report.target)
+                Write-Output ('LOCAL    ' + $report.local_version)
+                Write-Output ('REPO     {0}  version {1}  [cached]' -f $report.repo, $report.repo_version)
+                Write-Output ((Format-ReleaseLine $report) + '  [cached]')
+                Write-Output '---'
+                foreach ($n in $report.notes) { Write-Output ('NOTE     ' + $n) }
+                Write-Output '---'
+                Write-Output ('SUMMARY: ' + $report.verdict)
+            }
+            exit ([int]$cs.exit_code)
+        }
+    }
 }
 
 $remoteManifest = $null
@@ -276,10 +482,30 @@ try {
     $api = ('https://api.github.com/repos/{0}/{1}/releases/latest' -f $Owner, $Repo)
     $rel = (Get-RemoteText $api) | ConvertFrom-Json
     $report.release_tag = [string]$rel.tag_name
+    $report.release_state = 'found'
     $asset = @($rel.assets | Where-Object { $_.name -like '*.zip' } | Select-Object -First 1)
     if ($asset.Count -gt 0) { $report.release_asset = ('{0} ({1} KB)' -f $asset[0].name, [int]([math]::Round($asset[0].size / 1KB))) }
 } catch {
-    $report.release_error = $_.Exception.Message
+    # Three outcomes used to be printed as one word, [none]: "this repo never published
+    # a release" (404), "GitHub's API answered 504" and "no network at all". The first
+    # needs no action, the other two need a retry later, and the maintainer cannot tell
+    # which one he is looking at. They are named separately now, and only the 404 is a
+    # verdict worth remembering.
+    $code = 0
+    try { $code = [int]$_.Exception.Response.StatusCode } catch { $code = 0 }
+    if ($code -eq 404) {
+        $report.release_state = 'absent'
+    } else {
+        $report.release_state = 'unreadable'
+        $msg = [string]$_.Exception.Message
+        if ($msg -match 'status code does not indicate success:\s*(\d{3})\s*\(([^)]*)\)') {
+            $report.release_error = ('HTTP {0} {1}' -f $Matches[1], $Matches[2])
+        } elseif ($msg.Length -gt 60) {
+            $report.release_error = $msg.Substring(0, 60).Trim() + '...'
+        } else {
+            $report.release_error = $msg
+        }
+    }
 }
 
 # ---- per-file diff ----------------------------------------------------------------
@@ -489,6 +715,33 @@ if ($Apply) {
     $report['apply'] = $applyResult
 }
 
+# ---- remember the verdict ---------------------------------------------------------
+# Only a real answer is worth remembering. A network failure (exit 3) is not: storing
+# it would silence the next attempt for a whole day over a dropped connection.
+$appliedNow = ($applyResult -and $applyResult.applied)
+$exitNow = 0
+if ($report.verdict -like 'update available*' -or $report.verdict -like 'same version upstream*') { $exitNow = 4 }
+elseif ($report.verdict -like 'cannot compare*' -or ($report.repo_error -and -not $remoteManifest)) { $exitNow = 3 }
+try {
+    if ($exitNow -ne 3) {
+        $prev = Merge-UpdateState (Read-UpdateState $full)
+        $sv = New-UpdateState
+        $sv.last_check_utc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $sv.last_check_epoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        $sv.local_version = $(if ($appliedNow) { [string]$report.target_version } else { $localVersion })
+        $sv.remote_version = [string]$report.target_version
+        $sv.release_tag = [string]$report.release_tag
+        $sv.release_state = [string]$report.release_state
+        $sv.changed = $(if ($appliedNow) { 0 } else { @($report.changed).Count + @($report.missing_local).Count })
+        $sv.prompted_versions = @($prev.prompted_versions)
+        $sv.skipped_versions = @($prev.skipped_versions)
+        $sv.last_prompt_utc = (Format-UtcText $prev.last_prompt_utc)
+        if ($appliedNow) { $sv.verdict = ('in step: just updated to ' + [string]$report.target_version); $sv.exit_code = 0 }
+        else { $sv.verdict = [string]$report.verdict; $sv.exit_code = $exitNow }
+        $statePath = Write-UpdateState $full $sv
+    }
+} catch { }
+
 # ---- output -----------------------------------------------------------------------
 if ($Json) {
     $report | ConvertTo-Json -Depth 6
@@ -496,7 +749,7 @@ if ($Json) {
     Write-Output ('TARGET   ' + $report.target)
     Write-Output ('LOCAL    ' + $report.local_version)
     Write-Output ('REPO     {0}  version {1}{2}' -f $report.repo, $report.repo_version, $(if ($report.repo_error) { '  [unreachable]' } else { '' }))
-    Write-Output ('RELEASE  {0} {1}{2}' -f $report.release_tag, $report.release_asset, $(if ($report.release_error) { '  [none]' } else { '' }))
+    Write-Output (Format-ReleaseLine $report)
     Write-Output '---'
     if ($report.changed.Count -gt 0) { Write-Output ('CHANGED  {0}' -f $report.changed.Count); foreach ($p in $report.changed) { Write-Output ('  ' + $p) } }
     if ($report.missing_local.Count -gt 0) { Write-Output ('MISSING  {0}' -f $report.missing_local.Count); foreach ($p in $report.missing_local) { Write-Output ('  ' + $p) } }

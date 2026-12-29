@@ -10,13 +10,15 @@
     "genre": "<GENRE>",
     "ai_work": false,
     "ai_tool": "",
-    "song_type": "<SONG_TYPE>",
-    "version": "<VERSION>",
-    "publish_timing": "<PUBLISH_TIMING>",
     "license": "<LICENSE>",
     "expected_lyric_lines": 10,
     "fill_credits": true,
     "artist_mode": "keep"
+  },
+  "fill": {
+    "song_type": { "mode": "ai" },
+    "version": { "mode": "blank" },
+    "publish_timing": { "mode": "ai" }
   },
   "optional": {
     "producer_note": { "mode": "ai" },

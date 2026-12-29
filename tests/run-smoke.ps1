@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     One-command proof that the scripts in this repo still work.
@@ -167,6 +167,7 @@ function New-Cfg([string]$name, [hashtable]$overDefaults, [object[]]$cfgTracks, 
     $d = [ordered]@{
         language = $langOk; genre = $genreOk; ai_work = $true; ai_tool = 'Suno'
         song_type = 'original'; version = 'studio'; publish_timing = 'now'
+        album_type = '专辑'; album_version = '录音室版'; member_package = 'on'
         license = $licOk; expected_lyric_lines = 4
     }
     foreach ($k in $overDefaults.Keys) { $d[$k] = $overDefaults[$k] }
@@ -267,6 +268,7 @@ $dumpGoodObj = [ordered]@{
     fields   = [ordered]@{
         language = $langOk; genre = $genreOk; ai_work = $true; ai_tool = 'Suno'
         song_type = 'original'; version = 'studio'; license = $licOk
+        album_type = '专辑'; album_version = '录音室版'; member_package = 'on'
     }
     tracks   = @(
         [ordered]@{ title = 'Track01'; lyric_lines = 4 },
@@ -284,6 +286,7 @@ $dumpBadObj = [ordered]@{
     fields  = [ordered]@{
         language = 'en'; genre = $genreOk; ai_work = $false; ai_tool = ''
         song_type = 'original'; version = 'demo'; license = 'nonexclusive'
+        album_type = '专辑'; album_version = '录音室版'; member_package = 'on'
     }
     tracks  = @(
         [ordered]@{ title = 'Track01'; lyric_lines = 9 },
@@ -627,7 +630,7 @@ Write-JsonFile $amBadCfg ($ambObj | ConvertTo-Json -Depth 8)
 Check 'an unknown artist_mode is rejected' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
 
 $profAm = [System.IO.File]::ReadAllText((Join-Path $repo 'references\profile.md'), [System.Text.Encoding]::UTF8)
-Check 'profile asks the performer question with the two options' (($profAm -match 'artist_mode') -and ($profAm -match '不修改')) 'no artist_mode question'
+Check 'profile asks the performer question with the two options' (($profAm -match 'artist_mode') -and ($profAm -match '平台的音乐人名称') -and ($profAm -match '自定义')) 'no artist_mode question'
 $flowAm = [System.IO.File]::ReadAllText((Join-Path $repo 'references\workflow.md'), [System.Text.Encoding]::UTF8)
 Check 'workflow treats listening checks as opt-in' ($flowAm -match '听校：默认不做') 'no opt-in listening rule'
 $packAm = [System.IO.File]::ReadAllText((Join-Path $repo 'references\qa-and-packaging.md'), [System.Text.Encoding]::UTF8)
@@ -830,6 +833,7 @@ function New-AutoCfg([string]$name, [hashtable]$automation) {
         defaults = [ordered]@{
             language = $langOk; genre = $genreOk; ai_work = $false; ai_tool = ''
             song_type = 'original'; version = 'studio'; publish_timing = 'now'
+            album_type = '专辑'; album_version = '录音室版'; member_package = 'on'
             license = $licOk; expected_lyric_lines = 0
         }
         release = [ordered]@{ unit = 'single'; name = 'SmokeEP'; cover = 'cover.jpg'; schedule = 'once'; batch_size = 1 }
@@ -878,6 +882,7 @@ function New-PathCfg([string]$name, $pathsBlock) {
         defaults = [ordered]@{
             language = $langOk; genre = $genreOk; ai_work = $false; ai_tool = ''
             song_type = 'original'; version = 'studio'; publish_timing = 'now'
+            album_type = '专辑'; album_version = '录音室版'; member_package = 'on'
             license = $licOk; expected_lyric_lines = 0
         }
         release = [ordered]@{ unit = 'single'; name = 'SmokeEP'; cover = 'cover.jpg'; schedule = 'once'; batch_size = 1 }
@@ -1012,8 +1017,8 @@ Check 'host-control keeps the hand-off outside the three channels' ($hostTxt5 -m
 Check 'host-control puts CDP first and calls it the recommendation' (($hostTxt5 -match '(?m)^\| \*\*1 自动化') -and ($hostTxt5 -match '推荐')) 'CDP is not the first recommendation'
 
 $skillVer5 = ([regex]::Match([System.IO.File]::ReadAllText((Join-Path $repo 'SKILL.md'), [System.Text.Encoding]::UTF8), '(?m)^version:\s*(\S+)\s*$')).Groups[1].Value
-$readmeVer5 = ([regex]::Match([System.IO.File]::ReadAllText((Join-Path $repo 'README.md'), [System.Text.Encoding]::UTF8), '(?m)^\|\s*\**(\d+\.\d+\.\d+)\**\s*\|')).Groups[1].Value
-Check 'SKILL version equals the newest README changelog row' ($skillVer5 -ne '' -and $skillVer5 -eq $readmeVer5) "skill=$skillVer5 readme=$readmeVer5"
+$readmeVer5 = ([regex]::Match([System.IO.File]::ReadAllText((Join-Path $repo 'README.md'), [System.Text.Encoding]::UTF8), 'badge/version-(\d+\.\d+\.\d+)-')).Groups[1].Value
+Check 'SKILL version equals the README badge version' ($skillVer5 -ne '' -and $skillVer5 -eq $readmeVer5) "skill=$skillVer5 badge=$readmeVer5"
 
 $mdBad5 = @()
 foreach ($doc in Get-ChildItem -LiteralPath (Join-Path $repo 'references') -Filter *.md) {
@@ -1164,6 +1169,10 @@ Check 'a failed batch rolls back' (($updTxt -match 'ROLLBACK FAILED') -and ($upd
 Check 'overwritten files are backed up first' ($updTxt -match "'cache\\update'") 'apply would overwrite without a copy to go back to'
 Check 'everything is downloaded before anything is written' ($updTxt -match 'fetch everything first') 'a half-downloaded batch could start writing'
 Check 'deletion needs -Prune' ((($updTxt -match '\$toPrune = if \(\$Prune\)') -and ($updTxt -match 'only -Prune removes them'))) 'upstream deletions would vanish local files silently'
+Check 'a cold start retries instead of calling a good copy unreachable' ($updTxt -match 'function Test-TransientFailure') 'one 25s timeout on a cold handshake reported a working copy as [unreachable]'
+Check 'a 4xx is an answer, not something to retry' ($updTxt -match '\$code -ge 400 -and \$code -lt 500') 'asking a 404 three times only delays the same answer by two sleeps'
+Check 'a missing release and an unreadable release read differently' ((($updTxt -match 'this repo has published none') -and ($updTxt -match '\[unreadable: \{0\}\]'))) 'both used to print [none], so a 504 looked like "this repo has no release"'
+Check 'the release state survives the cache' ((($updTxt -match 'release_state     = ''''') -and ($updTxt -match '\$report\.release_state = \[string\]\$cs\.release_state'))) 'a cached verdict would forget why there was no tag'
 Check 'no zip is unpacked' (-not ($updTxt -match 'Expand-Archive|System\.IO\.Compression')) 'per-file fetch is what makes "only the changed files" true'
 Check 'an inconsistent upstream is named, not guessed' ($updTxt -match 'upstream is inconsistent') 'a hash mismatch would read as a network problem or a local one'
 Check 'the same-version verdict names both causes' (($updTxt -match 'without a version bump') -and ($updTxt -match 'out-of-order upload')) 'the agent would apply -Force when the real problem is a half-finished upload'
@@ -1178,6 +1187,174 @@ Check 'SKILL tells agents to check before upgrading' ($skillTxt12 -match 'update
 Check 'SKILL says a downgrade never happens' ($skillTxt12 -match '永不降级') 'the never-downgrade rule is not written down'
 $readmeTxt = [System.IO.File]::ReadAllText((Join-Path $repo 'README.md'), [System.Text.Encoding]::UTF8)
 Check 'README documents the check command' ($readmeTxt -match 'update\.ps1 -Check') 'users are still told to re-download by hand'
+Write-Output '--- 43. asking once a day, saying it once per release ---'
+$updTxt2 = [System.IO.File]::ReadAllText($updPath, [System.Text.Encoding]::UTF8)
+Check 'the check can be throttled' ($updTxt2 -match '\[int\]\$MaxAgeHours') 'every start would hit the network'
+Check 'a young verdict is reused without a request' (($updTxt2 -match 'cached_age_hours') -and ($updTxt2 -match 'no request was made')) 'nothing reuses the stored verdict'
+Check 'the cache keeps the exit code' ($updTxt2 -match 'exit \(\[int\]\$cs\.exit_code\)') 'a cached verdict would report success and hide an update'
+Check 'apply never reads the cache' ($updTxt2 -match '\$MaxAgeHours -ge 0 -and -not \$Apply') '-Apply would write from a stale file list'
+Check 'prompt and skip are recorded' (($updTxt2 -match '\[string\]\$MarkPrompted') -and ($updTxt2 -match '\[string\]\$MarkSkipped')) 'the same release would be announced on every run'
+Check 'bookkeeping refuses to mix with a check' ($updTxt2 -match 'bookkeeping only') 'a mark would silently replace a real check'
+Check 'the state lives under cache' ($updTxt2 -match "'cache\\update\\state\.json'") 'the verdict would land in the shipped tree'
+Check 'an unreachable upstream is not remembered' ($updTxt2 -match 'if \(\$exitNow -ne 3\)') 'one dropped connection would silence a day of checks'
+Check 'utc text round-trips unchanged' ($updTxt2 -match 'function Format-UtcText') 'the state file drifts into local date text'
+$stateLeak = @($manJson.files | Where-Object { $_.path -like '*state.json*' })
+Check 'the state file is not in the manifest' ($stateLeak.Count -eq 0) 'a runtime file could be shipped and diffed'
+$skillTxt13 = [System.IO.File]::ReadAllText((Join-Path $repo 'SKILL.md'), [System.Text.Encoding]::UTF8)
+Check 'SKILL throttles the check to one a day' ($skillTxt13 -match 'MaxAgeHours 24') 'the agent would query upstream on every start'
+Check 'SKILL says one prompt per release' (($skillTxt13 -match 'MarkPrompted') -and ($skillTxt13 -match '不再提第二次')) 'the same version would be offered again and again'
+
+Write-Output '--- 44. fillable fields are a three-way choice ---'
+# Earlier groups delete their scratch folders, so the fixture folder is made again here.
+New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null
+function New-FillCfg([string]$name, [hashtable]$fillBlock) {
+    $d = [ordered]@{ language = $langOk; genre = $genreOk; ai_work = $false; ai_tool = ''; license = $licOk; expected_lyric_lines = 4
+        album_type = '专辑'; album_version = '录音室版'; member_package = 'on' }
+    $obj = [ordered]@{
+        artist = 'Tester'
+        account = [ordered]@{ verified = $true; ai_agreement_accepted = $false }
+        defaults = $d
+        fill = $fillBlock
+        release = [ordered]@{ unit = 'single'; name = 'SmokeSingle'; cover = 'cover.jpg'; cover_source = 'user'; release_date = 'auto'; schedule = 'once'; batch_size = 1 }
+        tracks = @((New-Track 'Track01' $moodOk $sceneOk $lyrPath))
+        notes_template = 'note'
+    }
+    $fp = Join-Path $cfgDir $name
+    Write-JsonFile $fp ($obj | ConvertTo-Json -Depth 8)
+    return $fp
+}
+# A field the form pre-fills by itself is a decision, not a constant: blank means "keep
+# what the page shows", ai means "draft one and restate it", custom carries the value.
+# Saying nothing at all must stay an error -- otherwise silence silently becomes "default".
+$fillBlank = New-FillCfg 'fill-blank.json' @{ song_type = [ordered]@{ mode = 'blank' }; version = [ordered]@{ mode = 'blank' }; publish_timing = [ordered]@{ mode = 'ai' } }
+$outBlank = (& (Join-Path $scripts 'check-config.ps1') -Config $fillBlank) -join "`n"
+$codeBlank = $LASTEXITCODE
+Check 'fill: blank passes and is reported as "keep the form value"' (($codeBlank -eq 0) -and ($outBlank -match 'keep what the form pre-filled')) "exit=$codeBlank"
+$fillCustomBad = New-FillCfg 'fill-custom-bad.json' @{ song_type = [ordered]@{ mode = 'custom' }; version = [ordered]@{ mode = 'blank' }; publish_timing = [ordered]@{ mode = 'blank' } }
+$outCustomBad = (& (Join-Path $scripts 'check-config.ps1') -Config $fillCustomBad) -join "`n"
+$codeCustomBad = $LASTEXITCODE
+Check 'fill: custom without a value is an error' (($codeCustomBad -eq 2) -and ($outCustomBad -match 'mode=custom but value is empty')) "exit=$codeCustomBad"
+$fillCustom = New-FillCfg 'fill-custom.json' @{ song_type = [ordered]@{ mode = 'custom'; value = 'Original' }; version = [ordered]@{ mode = 'blank' }; publish_timing = [ordered]@{ mode = 'blank' } }
+$outCustom = (& (Join-Path $scripts 'check-config.ps1') -Config $fillCustom) -join "`n"
+$codeCustom = $LASTEXITCODE
+Check 'fill: a custom value reaches the form verbatim' (($codeCustom -eq 0) -and ($outCustom -match 'Original')) "exit=$codeCustom"
+$fillNone = New-FillCfg 'fill-none.json' @{}
+$outNone = (& (Join-Path $scripts 'check-config.ps1') -Config $fillNone) -join "`n"
+$codeNone = $LASTEXITCODE
+Check 'fill: saying nothing is not the same as "use the default"' (($codeNone -eq 2) -and ($outNone -match 'fill\.song_type')) "exit=$codeNone"
+$ccTxt = [System.IO.File]::ReadAllText((Join-Path $scripts 'check-config.ps1'), [System.Text.Encoding]::UTF8)
+Check 'the three fillable fields left the required list' ($ccTxt -match "needDefaults = @\('language', 'genre', 'ai_work', 'license'\)") 'a missing value would still be a hard error'
+$dfTxt = [System.IO.File]::ReadAllText((Join-Path $scripts 'diff-form.ps1'), [System.Text.Encoding]::UTF8)
+Check 'diff-form skips blank and ai fields' (($dfTxt -match "mode -eq 'custom'") -and ($dfTxt -match '\$want = \$null')) 'a blank field would be reported as a mismatch'
+$profTxt = [System.IO.File]::ReadAllText((Join-Path $repo 'references\profile.md'), [System.Text.Encoding]::UTF8)
+Check 'profile offers the three-way choice for fillable fields' (($profTxt -match '"fill"') -and ($profTxt -match 'fill\.song_type') -and ($profTxt -match '"mode": "ai"')) 'the collector has no rule for these three'
+$skillFillTxt = [System.IO.File]::ReadAllText((Join-Path $repo 'SKILL.md'), [System.Text.Encoding]::UTF8)
+Check 'SKILL forbids defaulting the three fillable fields' (($skillFillTxt -match '\u4E0D\u8BB8\u9ED8\u8BA4') -and ($skillFillTxt -match 'fill')) 'the agent would keep guessing these three'
+
+# The page pre-fills six selection widgets. Each one is a decision the user makes,
+# never a value the agent inherits from the page.
+$fillSix = New-FillCfg 'fill-six.json' @{
+    song_type = [ordered]@{ mode = 'ai' }; version = [ordered]@{ mode = 'blank' }
+    publish_timing = [ordered]@{ mode = 'blank' }
+}
+$outSix = (& (Join-Path $scripts 'check-config.ps1') -Config $fillSix) -join "`n"
+$codeSix = $LASTEXITCODE
+# Nine questions belong to the profile step, before the first upload. Asking them
+# while the form is already open is too late, so an unanswered one blocks the run.
+$unanswered = Join-Path $cfgDir 'unanswered.json'
+Write-JsonFile $unanswered ([ordered]@{
+    artist = 'Tester'
+    account = [ordered]@{ verified = $true; ai_agreement_accepted = $false }
+    defaults = [ordered]@{ language = $langOk; genre = $genreOk; ai_work = $false; ai_tool = ''; license = $licOk; expected_lyric_lines = 4 }
+    fill = [ordered]@{ song_type = [ordered]@{ mode = 'ai' }; version = [ordered]@{ mode = 'blank' }; publish_timing = [ordered]@{ mode = 'blank' } }
+    release = [ordered]@{ unit = 'single'; name = 'SmokeSingle'; cover = 'cover.jpg'; cover_source = 'user'; release_date = 'auto'; schedule = 'once'; batch_size = 1 }
+    tracks = @((New-Track 'Track01' $moodOk $sceneOk $lyrPath))
+    notes_template = 'note'
+} | ConvertTo-Json -Depth 8)
+$outUn = (& (Join-Path $scripts 'check-config.ps1') -Config $unanswered) -join "`n"
+$codeUn = $LASTEXITCODE
+Check 'fill: an unanswered widget blocks the run instead of riding the page default' (($codeUn -eq 2) -and ($outUn -match 'fill\.album_type' -and $outUn -match 'not answered')) "exit=$codeUn"
+Check 'the block says when to ask (before the first upload) and how' (($outUn -match 'before the first upload') -and ($outUn -match '1 ai / 2 custom / 3 blank')) 'the message does not say where the question belongs'
+$fillBadSet = New-FillCfg 'fill-badset.json' @{
+    song_type = [ordered]@{ mode = 'custom'; value = 'Remix Version' }
+    version = [ordered]@{ mode = 'blank' }; publish_timing = [ordered]@{ mode = 'blank' }
+}
+& (Join-Path $scripts 'check-config.ps1') -Config $fillBadSet | Out-Null
+$codeBadSet = $LASTEXITCODE
+$outBadSet = (& (Join-Path $scripts 'check-config.ps1') -Config $fillBadSet) -join "`n"
+Check 'fill: a value outside the closed set is an error, with the set shown' (($codeBadSet -eq 2) -and ($outBadSet -match 'not in the closed set')) "exit=$codeBadSet"
+$fillAliasOk = New-FillCfg 'fill-alias.json' @{
+    song_type = [ordered]@{ mode = 'blank' }
+    version = [ordered]@{ mode = 'custom'; value = '原版' }
+    publish_timing = [ordered]@{ mode = 'blank' }
+}
+& (Join-Path $scripts 'check-config.ps1') -Config $fillAliasOk | Out-Null
+Check 'fill: a registered alias is accepted' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+$enumAsk = Get-Content -LiteralPath (Join-Path $repo 'assets\platform-enums.json') -Raw -Encoding utf8 | ConvertFrom-Json
+Check 'platform-enums lists the six ask-always controls' (@($enumAsk.field_tiers.ask_always).Count -eq 6) ("count=" + @($enumAsk.field_tiers.ask_always).Count)
+Check 'platform-enums carries the ask rule as prose' ([bool]$enumAsk.field_tiers.ask_rule) 'no ask_rule'
+$profAsk = [System.IO.File]::ReadAllText((Join-Path $repo 'references\profile.md'), [System.Text.Encoding]::UTF8)
+Check 'profile makes the six widgets a must-ask' (($profAsk -match '选择框类字段') -and ($profAsk -match 'album_version') -and ($profAsk -match '不动默认')) 'profile still treats page defaults as consent'
+Check 'SKILL counts eight invariants now' ($skillFillTxt -match '\u516B\u6761\u4E0D\u53D8\u91CF') 'heading still says seven'
+
+# Language and genre are required but the form pre-fills neither, so the question is
+# two-way: "ai" (agent picks and restates) or the user's own value. No third answer.
+$lgFile = Join-Path $cfgDir 'lang-ai.json'
+Write-JsonFile $lgFile ([ordered]@{
+    artist = 'Tester'
+    account = [ordered]@{ verified = $true; ai_agreement_accepted = $false }
+    defaults = [ordered]@{ language = 'ai'; genre = 'ai'; ai_work = $false; ai_tool = ''; license = $licOk; expected_lyric_lines = 4
+        album_type = '专辑'; album_version = '录音室版'; member_package = 'on' }
+    fill = [ordered]@{ song_type = [ordered]@{ mode = 'blank' }; version = [ordered]@{ mode = 'blank' }; publish_timing = [ordered]@{ mode = 'blank' } }
+    release = [ordered]@{ unit = 'single'; name = 'SmokeSingle'; cover = 'cover.jpg'; cover_source = 'user'; release_date = 'auto'; schedule = 'once'; batch_size = 1 }
+    tracks = @((New-Track 'Track01' $moodOk $sceneOk $lyrPath))
+    notes_template = 'note'
+} | ConvertTo-Json -Depth 8)
+$outLg = (& (Join-Path $scripts 'check-config.ps1') -Config $lgFile) -join "`n"
+$codeLg = $LASTEXITCODE
+Check 'language/genre: "ai" is an answer, not a typo' (($codeLg -eq 0) -and ($outLg -match 'ai: the agent picks')) "exit=$codeLg"
+
+# The member package is pre-ticked by the page and asked on its own: ai / on / off.
+$mpBase = @{ song_type = [ordered]@{ mode = 'blank' }; version = [ordered]@{ mode = 'blank' }; publish_timing = [ordered]@{ mode = 'blank' } }
+$mpOff = New-FillCfg 'mp-off.json' ($mpBase + @{ member_package = [ordered]@{ mode = 'off' } })
+$outMpOff = (& (Join-Path $scripts 'check-config.ps1') -Config $mpOff) -join "`n"
+$codeMpOff = $LASTEXITCODE
+Check 'member package: "off" is a real write, reported as clearing the tick' (($codeMpOff -eq 0) -and ($outMpOff -match 'clear the tick')) "exit=$codeMpOff"
+$mpBad = New-FillCfg 'mp-bad.json' ($mpBase + @{ member_package = [ordered]@{ mode = 'maybe' } })
+$outMpBad = (& (Join-Path $scripts 'check-config.ps1') -Config $mpBad) -join "`n"
+$codeMpBad = $LASTEXITCODE
+Check 'member package: an answer outside ai|on|off is an error' (($codeMpBad -eq 2) -and ($outMpBad -match 'unknown answer')) "exit=$codeMpBad"
+Check 'member package: never asked blocks the run' ($outUn -match 'fill\.member_package' -and $outUn -match 'pre-ticked box is not a decision') 'a pre-ticked box would pass as consent'
+$enumMp = $enumAsk.field_tiers.ask_member_package
+Check 'platform-enums carries the member-package question' ((@($enumMp.modes).Count -eq 3) -and (@($enumMp.answers).Count -eq 3)) 'no ai/on/off in platform-enums'
+Check 'platform-enums marks language/genre as a two-way question' (@($enumAsk.field_tiers.ask_two_way).Count -eq 2) ("count=" + @($enumAsk.field_tiers.ask_two_way).Count)
+$pbTxt = [System.IO.File]::ReadAllText((Join-Path $repo 'references\upload-playbook.md'), [System.Text.Encoding]::UTF8)
+Check 'playbook: only the in-site note is a hard requirement' (($pbTxt -match '\u53EA\u6709\u7AD9\u5185\u7B14\u8BB0\u662F\u786C\u5FC5\u586B') -and (-not ($pbTxt -match '\u4E24\u8005\u81F3\u5C11\u586B\u4E00\u4E2A'))) 'the old "at least one of the two" rule still stands'
+# The backend mixes three strings that look alike: account nickname, user id, and
+# artist name. Only the third is a credit, and some pages show the id instead.
+$extractArtist = Join-Path $repo 'scripts\cdp\extract-artist.js'
+Check 'extract-artist.js exists' (Test-Path -LiteralPath $extractArtist) 'missing scripts/cdp/extract-artist.js'
+$eaTxt = if (Test-Path -LiteralPath $extractArtist) { [System.IO.File]::ReadAllText($extractArtist, [System.Text.Encoding]::UTF8) } else { '' }
+Check 'extract-artist reads G_ARTIST_INFO first' ($eaTxt -match 'G_ARTIST_INFO' -and $eaTxt -match 'artistName') 'the extractor would guess from the page text'
+Check 'extract-artist flags a numeric name as suspicious' ($eaTxt -match 'suspicious' -and $eaTxt -match '\\d\+') 'a user id would pass as an artist name'
+$identDoc = Join-Path $repo 'references\artist-identity.md'
+Check 'artist-identity.md documents the three-way mix-up' ((Test-Path -LiteralPath $identDoc) -and ([System.IO.File]::ReadAllText($identDoc, [System.Text.Encoding]::UTF8) -match 'G_ARTIST_INFO')) 'no reference for where the artist name comes from'
+$artistIdCfg = Join-Path $cfgDir 'artist-id.json'
+Write-JsonFile $artistIdCfg ([ordered]@{
+    artist = '52812115'
+    account = [ordered]@{ verified = $true; ai_agreement_accepted = $false }
+    defaults = [ordered]@{ language = $langOk; genre = $genreOk; ai_work = $false; ai_tool = ''; license = $licOk; expected_lyric_lines = 4
+        album_type = '专辑'; album_version = '录音室版'; member_package = 'on' }
+    fill = [ordered]@{ song_type = [ordered]@{ mode = 'blank' }; version = [ordered]@{ mode = 'blank' }; publish_timing = [ordered]@{ mode = 'blank' } }
+    release = [ordered]@{ unit = 'single'; name = 'SmokeSingle'; cover = 'cover.jpg'; cover_source = 'user'; release_date = 'auto'; schedule = 'once'; batch_size = 1 }
+    tracks = @((New-Track 'Track01' $moodOk $sceneOk $lyrPath))
+    notes_template = 'note'
+} | ConvertTo-Json -Depth 8)
+$outAid = (& (Join-Path $scripts 'check-config.ps1') -Config $artistIdCfg) -join "`n"
+$codeAid = $LASTEXITCODE
+Check 'check-config refuses an id in the artist field' (($codeAid -eq 2) -and ($outAid -match 'looks like a user/artist id')) "exit=$codeAid"
+Check 'check-config warns when artist_id is missing' ($outSix -match 'artist_id' -and $outSix -match 'names collide') 'name collisions would go unnoticed'
+
 Write-Output '---'
 Write-Output ("RESULT: {0} passed, {1} failed" -f $pass, $fail)
 if ($fail -gt 0) { exit 1 }

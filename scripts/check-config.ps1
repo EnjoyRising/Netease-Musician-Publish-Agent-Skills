@@ -179,10 +179,22 @@ try {
 }
 
 # --- artist -----------------------------------------------------------------
+# The backend shows three different strings and only one of them is a performer
+# name: the account nickname, the user id, and the artist name. A number here (or
+# the id itself) means someone copied the wrong one -- see references/artist-identity.md.
 $artist = [string]$cfg.artist
+$artistId = [string]$cfg.artist_id
 if (-not (Test-Text $artist)) { Add-Row 'artist' 'ERROR' 'missing' }
 elseif (Test-Placeholder $artist) { Add-Row 'artist' 'ERROR' 'still a placeholder' }
+elseif ($artist -match '^\d+$') { Add-Row 'artist' 'ERROR' 'looks like a user/artist id, not an artist name: read G_ARTIST_INFO.artistName (scripts/cdp/extract-artist.js)' }
+elseif ((Test-Text $artistId) -and $artist -eq $artistId) { Add-Row 'artist' 'ERROR' 'equals artist_id: that is the id, not the name' }
 else { Add-Row 'artist' 'OK' $artist }
+if (Test-Text $artistId) {
+    if ($artistId -match '^\d+$') { Add-Row 'artist_id' 'OK' $artistId }
+    else { Add-Row 'artist_id' 'ERROR' 'must be digits' }
+} else {
+    Add-Row 'artist_id' 'WARN' 'not set: the artist id from G_ARTIST_INFO pins the right performer when names collide'
+}
 
 # --- account ----------------------------------------------------------------
 $deferAgreement = $false
@@ -201,7 +213,7 @@ if (-not $cfg.account) {
 }
 
 # --- defaults ---------------------------------------------------------------
-$needDefaults = @('language', 'genre', 'ai_work', 'song_type', 'version', 'publish_timing', 'license')
+$needDefaults = @('language', 'genre', 'ai_work', 'license')
 if (-not $cfg.defaults) {
     Add-Row 'defaults' 'ERROR' 'missing block'
 } else {
@@ -217,6 +229,84 @@ if (-not $cfg.defaults) {
         Add-Row "defaults.$k" 'OK' ([string]$v)
     }
 
+    # --- the six selection controls the form fills in by itself -------------
+    # These controls are widgets the page pre-fills on its own (radio / select /
+    # date picker): song type, song version, AI-work flag, album type, album
+    # version, release date. Each one is a decision, not a constant -- a literal
+    # under defaults, or { mode: ai|custom|blank } under "fill".
+    #   ai     -> the agent drafts a value; it must be restated before submit
+    #   custom -> fill.<key>.value goes into the form verbatim
+    #   blank  -> keep what the form pre-filled, touch nothing
+    # All nine of these questions belong to the profile step, before the first upload
+    # -- asking them while the form is already on screen is too late. So every one is
+    # hard-required here: an unanswered widget blocks the run instead of nagging.
+    $fillRequired = @('song_type', 'version', 'ai_work', 'album_type', 'album_version', 'publish_timing')
+    foreach ($k in $fillRequired) {
+        # An explicit decision under "fill" wins; a literal under "defaults" is the
+        # older way of recording the same thing.
+        $mode = ''
+        if ($cfg.fill -and $cfg.fill.$k) { $mode = [string]$cfg.fill.$k.mode }
+        if (-not (Test-Text $mode)) {
+            $lit = [string]$cfg.defaults.$k
+            if (Test-Text $lit) {
+                if (Test-Placeholder $lit) { Add-Row "defaults.$k" 'ERROR' 'still a placeholder' }
+                else { Add-Row "defaults.$k" 'OK' $lit }
+                continue
+            }
+            Add-Row ("fill.$k") 'ERROR' ("not answered: ask it before the first upload (1 ai / 2 custom / 3 blank), or record defaults.$k")
+            continue
+        }
+        switch ($mode) {
+            'blank'  { Add-Row ("fill.$k") 'OK' 'blank: keep what the form pre-filled' }
+            'ai'     { Add-Row ("fill.$k") 'OK' 'ai: the agent drafts a value and restates it before submit' }
+            'custom' {
+                $val = [string]$cfg.fill.$k.value
+                if (-not (Test-Text $val)) { Add-Row ("fill.$k") 'ERROR' 'mode=custom but value is empty' }
+                elseif (Test-Placeholder $val) { Add-Row ("fill.$k") 'ERROR' 'still a placeholder' }
+                elseif ($enumTable -and $enumTable.fields.$k -and $enumTable.fields.$k.values) {
+                    # Closed set: reject values the widget cannot show, and accept the
+                    # documented aliases (e.g. 原版 -> 录音室) instead of failing them.
+                    $vals = @($enumTable.fields.$k.values)
+                    $ali = $enumTable.fields.$k.aliases
+                    $hit = $false
+                    foreach ($v in $vals) { if ($v -eq $val) { $hit = $true } }
+                    if (-not $hit -and $ali) {
+                        foreach ($a in @($ali.PSObject.Properties)) {
+                            if ($a.Name -eq $val -or [string]$a.Value -eq $val) { $hit = $true }
+                        }
+                    }
+                    if ($hit) { Add-Row ("fill.$k") 'OK' $val }
+                    else { Add-Row ("fill.$k") 'ERROR' ("not in the closed set: " + ($vals -join ' / ')) }
+                }
+                else { Add-Row ("fill.$k") 'OK' $val }
+            }
+            default  { Add-Row ("fill.$k") 'ERROR' ("unknown mode: " + $mode + " (ai|custom|blank)") }
+        }
+    }
+
+    # --- member package: its own question, three answers --------------------
+    # The income page pre-ticks it, and a pre-ticked box is not consent. This one is
+    # deliberately outside the six-widget list: ai = the agent decides and restates,
+    # on = the user wants it ticked, off = the user wants it cleared (a real write
+    # on the page, so the hand-off has to say "cleared", never "left alone").
+    $mpMode = ''
+    if ($cfg.fill -and $cfg.fill.member_package) { $mpMode = [string]$cfg.fill.member_package.mode }
+    if (-not (Test-Text $mpMode)) { $mpMode = [string]$cfg.defaults.member_package }
+    if (-not (Test-Text $mpMode)) {
+        Add-Row 'fill.member_package' 'ERROR' 'not answered: ask it on its own before the first upload (1 ai / 2 on / 3 off) -- a pre-ticked box is not a decision'
+    }
+    elseif ($mpMode -match '^(?i)(ai)$') {
+        Add-Row 'fill.member_package' 'OK' 'ai: the agent decides and restates it before submit'
+    }
+    elseif ($mpMode -match '^(?i)(on|tick|ticked|checked|勾选)$') {
+        Add-Row 'fill.member_package' 'OK' 'on: keep it ticked, confirm once, do not click twice'
+    }
+    elseif ($mpMode -match '^(?i)(off|untick|unchecked|不勾选)$') {
+        Add-Row 'fill.member_package' 'OK' 'off: clear the tick and read the box back; the hand-off must say it was cleared'
+    }
+    else {
+        Add-Row 'fill.member_package' 'ERROR' ("unknown answer: " + $mpMode + " (ai|on|off)")
+    }
     # ai_tool only exists for AI works: required when true, must be empty when false.
     $aiWork = $cfg.defaults.ai_work
     if ($aiWork -eq $true) {
@@ -270,12 +360,22 @@ if (-not $cfg.defaults) {
         Add-Row 'account.ai_agreement_accepted' 'WARN' 'false: only non-AI tracks (ai_work=false) can be published here'
     }
 
+    # Language and genre are required but the form pre-fills neither, so they are a
+    # two-way question, not a three-way one: "ai" hands the pick to the agent (which
+    # must restate it), anything else is the user's own value and has to be in the
+    # closed set. There is no "keep the default" answer -- there is no default.
     $lv = [string]$cfg.defaults.language
-    if ((Test-Text $lv) -and -not (Test-Placeholder $lv)) { Test-EnumValue 'language' $lv 'defaults.language' -SkipOk }
+    if ((Test-Text $lv) -and -not (Test-Placeholder $lv)) {
+        if ($lv -match '^(?i)(ai|auto)$') { Add-Row 'defaults.language' 'OK' 'ai: the agent picks from the closed set and restates it before submit' }
+        else { Test-EnumValue 'language' $lv 'defaults.language' -SkipOk }
+    }
     # Genre is a multi-select on the form (at most 2). One string covers the
     # common case; several values can be separated by 、 , or /.
     $gvRaw = [string]$cfg.defaults.genre
-    if ((Test-Text $gvRaw) -and -not (Test-Placeholder $gvRaw)) {
+    if ($gvRaw -match '^(?i)(ai|auto)$') {
+        Add-Row 'defaults.genre' 'OK' 'ai: the agent picks 1-2 from the closed set and restates them before submit'
+    }
+    elseif ((Test-Text $gvRaw) -and -not (Test-Placeholder $gvRaw)) {
         $genres = @($gvRaw -split '[、,，/]' | ForEach-Object { $_.Trim() } | Where-Object { Test-Text $_ })
         $maxGenre = 2
         if ($enumTable -and $enumTable.fields.genre -and $enumTable.fields.genre.max_select) { $maxGenre = [int]$enumTable.fields.genre.max_select }
@@ -347,6 +447,7 @@ if (-not $cfg.release) {
     # being read.
     $relDate = [string]$cfg.release.release_date
     $timing = [string]$cfg.defaults.publish_timing
+    if (-not (Test-Text $timing) -and $cfg.fill.publish_timing) { $timing = [string]$cfg.fill.publish_timing.value }
     if (-not (Test-Text $relDate)) {
         if ($timing -match '(?i)timed|schedule|ding-shi') {
             Add-Row 'release.release_date' 'ERROR' 'publish_timing is a scheduled release but release_date is missing: give YYYY-MM-DD'

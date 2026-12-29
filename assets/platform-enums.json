@@ -1,12 +1,14 @@
 {
   "_comment": "Platform form values captured from the upload page. UTF-8 data, read by scripts; scripts themselves stay pure ASCII.",
   "captured": "2026-12-29",
-  "source": "手抄自网易云音乐人后台上传页（单曲表单），闭集以页面实际可见项为准",
+  "source": "手抄自网易云音乐人后台上传页（单曲表单），闭集以页面实际可见项为准 + 2026-12-29 上传页实测（歌曲类型/歌曲版本/必填三档）",
   "fields": {
     "language": {
       "label": "语种",
       "closed": false,
-      "values": ["国语"],
+      "values": [
+        "国语"
+      ],
       "aliases": {
         "华语": "国语",
         "普通话": "国语",
@@ -18,15 +20,51 @@
     },
     "genre": {
       "label": "曲风",
-      "closed": false,
+      "closed": true,
       "max_select": 2,
-      "values": ["流行 Pop", "民谣", "电子 Electronic"],
+      "values": [
+        "流行",
+        "嘻哈说唱",
+        "电子",
+        "中国传统特色",
+        "轻音乐",
+        "慢摇DJ",
+        "民谣",
+        "摇滚",
+        "国风",
+        "另类/独立",
+        "实验",
+        "民族歌曲",
+        "原声带",
+        "世界音乐",
+        "二次元",
+        "R&B",
+        "戏曲",
+        "古典",
+        "金属",
+        "新世纪",
+        "儿童",
+        "爵士",
+        "蓝调",
+        "乡村",
+        "雷鬼",
+        "拉丁音乐",
+        "其他",
+        "放克"
+      ],
+      "note": "实测 28 项闭集（2026-12-29）。面板是自绘结构：.ant-select-dropdown > .panel-item.able > p.able（中文名 / 英文名各一），不是 ant-select 的 li；点中文名那一段。没有「轻松」这一项，配置写 轻松 属未映射别名，必须先映射。",
       "aliases": {
-        "流行": "流行 Pop",
-        "pop": "流行 Pop",
-        "folk": "民谣"
-      },
-      "note": "选项显示为「中文名 + 英文名」，配置里要写全。只枚举了实测点过的两项；可用最近使用胶囊，胶囊里没有就展开网格按文本节点点"
+        "轻松": "轻音乐",
+        "pop": "流行",
+        "folk": "民谣",
+        "electronic": "电子",
+        "hiphop": "嘻哈说唱",
+        "rap": "嘻哈说唱",
+        "easy listening": "轻音乐",
+        "独立": "另类/独立",
+        "r&b": "R&B",
+        "dj": "慢摇DJ"
+      }
     },
     "mood": {
       "label": "情绪",
@@ -80,7 +118,10 @@
     "license": {
       "label": "授权类型",
       "closed": false,
-      "values": ["独家授权", "非独家永久授权"],
+      "values": [
+        "独家授权",
+        "非独家永久授权"
+      ],
       "aliases": {
         "独家": "独家授权",
         "非独家": "非独家永久授权",
@@ -111,85 +152,286 @@
       },
       "alias_note": "键名必须大小写唯一：ConvertFrom-Json 不区分大小写，同时写 Suno 和 suno 会让整个词表解析失败",
       "default_selected": "last used tool",
-      "choice_order": ["current", "<platform tools, in dropdown order>", "other"],
+      "choice_order": [
+        "current",
+        "<platform tools, in dropdown order>",
+        "other"
+      ],
       "custom_text_placeholder": "请输入其他AI工具名称",
       "note": "问的是「标不标 AI 作品 + 标的话用哪个工具」，不是「不标 AI 用哪个工具」。选项顺序固定三段：1 先给「当前用的工具」（这轮实际生成它的那一个，Agent 从上下文就知道，作为第一项）；2 其余按平台下拉里展示的 AI 工具逐个列出；3 最后一项是「其他」→ 自定义自由文本。页面预选的第一项只是上次用过的默认值，不是答案。2026-12-29 实测下拉共 10 项、无「豆包」类、默认可见 6 项。列表里没有的工具照样能发：选「其他」后在 placeholder 为「请输入其他AI工具名称」的文本框里填名字，配置里写 ai_tool_mode=custom"
+    },
+    "song_type": {
+      "label": "歌曲类型",
+      "closed": true,
+      "max_select": 1,
+      "values": [
+        "原创",
+        "翻唱",
+        "remix"
+      ],
+      "aliases": {
+        "original": "原创",
+        "cover": "翻唱",
+        "ai": "原创"
+      },
+      "default": "原创",
+      "note": "实测 2026-12-29：radio 三选一，页面默认「原创」，下方有「原创歌曲必须是本人原创或已获得词曲授权的作品」说明。"
+    },
+    "version": {
+      "label": "歌曲版本",
+      "closed": true,
+      "max_select": 1,
+      "values": [
+        "录音室",
+        "混音",
+        "伴奏",
+        "现场",
+        "Demo"
+      ],
+      "aliases": {
+        "原版": "录音室",
+        "studio": "录音室",
+        "mix": "混音",
+        "instr": "伴奏",
+        "live": "现场"
+      },
+      "default": "录音室",
+      "note": "实测 2026-12-29：radio 五项，页面默认「录音室」；平台没有「原版」这个词。"
+    },
+    "ai_work": {
+      "label": "是否 AI 作品",
+      "closed": true,
+      "values": [
+        "是",
+        "否"
+      ],
+      "aliases": {
+        "true": "是",
+        "false": "否",
+        "ai": "是",
+        "human": "否"
+      },
+      "default": "否",
+      "note": "实测 2026-12-29：radio 二选一，页面默认「否」。选「是」需另填 AI 工具与授权声明。"
     },
     "album_type": {
       "label": "专辑类型",
       "closed": true,
-      "values": ["Single", "EP", "专辑", "精选集", "合集", "DEMO"],
+      "values": [
+        "专辑",
+        "EP",
+        "单曲"
+      ],
       "aliases": {
-        "single": "Single",
-        "单曲": "Single",
-        "ep": "EP",
-        "迷你专辑": "EP",
         "album": "专辑",
-        "大碟": "专辑",
-        "compilation": "精选集",
-        "合辑": "合集",
-        "demo": "DEMO",
-        "小样": "DEMO"
+        "single": "单曲"
       },
-      "note": "容器类型决定首数与审核窗口，不决定歌词行数。diff-form 做单曲/EP/专辑/精选集/合集/DEMO 的双向归一比对；容器是「系列」时这一项跳过（系列走单独链路）"
+      "default": "专辑",
+      "note": "实测 2026-12-29：页面默认「专辑」；闭集未逐个点开取证，改动前先在页面上确认。"
     },
-    "song_type": {
-      "label": "歌曲类型",
-      "closed": false,
-      "values": [],
-      "aliases": {},
-      "note": "未取证：不在闭集里就别猜，按页面默认走，提交前复述给用户确认"
-    },
-    "version": {
-      "label": "歌曲版本",
-      "closed": false,
-      "values": [],
-      "aliases": {},
-      "note": "未取证：原版／伴奏／其他，按页面默认走，提交前复述给用户确认"
+    "album_version": {
+      "label": "专辑版本",
+      "closed": true,
+      "values": [
+        "录音室版",
+        "现场版",
+        "精选集",
+        "翻唱集"
+      ],
+      "aliases": {
+        "studio": "录音室版",
+        "live": "现场版"
+      },
+      "default": "录音室版",
+      "note": "实测 2026-12-29：页面默认「录音室版」；闭集未逐个点开取证。"
     }
   },
   "optional_fields": {
     "producer_note": {
       "label": "主创说",
       "type": "text",
-      "modes": ["ai", "custom", "blank"],
+      "modes": [
+        "ai",
+        "custom",
+        "blank"
+      ],
       "note": "自由文本，推荐填。ai 表示 Agent 起草、用户过一眼再填"
     },
     "alias": {
       "label": "别名",
       "type": "text",
-      "modes": ["ai", "custom", "blank"],
+      "modes": [
+        "ai",
+        "custom",
+        "blank"
+      ],
       "note": "只影响检索展示"
     },
     "instrumental_upload": {
       "label": "伴奏上传",
       "type": "file",
-      "modes": ["custom", "blank"],
+      "modes": [
+        "custom",
+        "blank"
+      ],
       "note": "必须是真实音频文件，Agent 不能生成或代填"
     },
     "originality_proof": {
       "label": "原创证明",
       "type": "file",
-      "modes": ["custom", "blank"],
+      "modes": [
+        "custom",
+        "blank"
+      ],
       "note": "需要用户提供的截图/工程文件；被以他人版权内容拒审后才补"
     },
     "material": {
       "label": "素材",
       "type": "file",
-      "modes": ["custom", "blank"],
+      "modes": [
+        "custom",
+        "blank"
+      ],
       "note": "图片或文本素材，需用户提供"
     },
     "campaign": {
       "label": "活动",
       "type": "choice",
-      "modes": ["custom", "blank"],
+      "modes": [
+        "custom",
+        "blank"
+      ],
       "note": "投活动后活动期间作品不可编辑，属于用户决策，Agent 不代选"
     },
     "related_beat": {
       "label": "关联 Beat",
       "type": "choice",
-      "modes": ["custom", "blank"],
+      "modes": [
+        "custom",
+        "blank"
+      ],
       "note": "关联他人 Beat 会引入授权审核，属于用户决策"
+    },
+    "emotion": {
+      "label": "情绪标签",
+      "type": "choice",
+      "max_select": 3,
+      "modes": [
+        "ai",
+        "custom",
+        "blank"
+      ],
+      "note": "平台闭集（15 项），可在歌词基础上起草 1-3 个，但要用户点头；同样给三档选择框"
+    },
+    "scene": {
+      "label": "场景标签",
+      "type": "choice",
+      "max_select": 3,
+      "modes": [
+        "ai",
+        "custom",
+        "blank"
+      ],
+      "note": "平台闭集（11 项），同上"
     }
+  },
+  "field_tiers": {
+    "captured": "2026-12-29",
+    "how": "这一版表单标签不带 * 号；必填靠「空着 + 无默认值」初判，再用「下一步」的校验文案确认。",
+    "required": [
+      "歌曲文件",
+      "歌手名",
+      "语种",
+      "曲风标签",
+      "作词",
+      "作曲",
+      "编曲",
+      "专辑（新建或选择）",
+      "专辑封面",
+      "专辑名称",
+      "专辑描述",
+      "站内笔记（宣发区唯一硬必填，私信通知粉丝可填可不填）",
+      "版权授权类型",
+      "已阅读协议勾选",
+      "手机验证码"
+    ],
+    "fillable": [
+      "歌曲类型（默认原创）",
+      "歌曲版本（默认录音室）",
+      "是否 AI 作品（默认否）",
+      "专辑类型（默认专辑）",
+      "专辑版本（默认录音室版）",
+      "发行日期（默认当天）",
+      "授权年限（默认授权3年）",
+      "会员包（默认勾选）"
+    ],
+    "optional": [
+      "歌曲别名",
+      "情绪标签",
+      "场景标签",
+      "歌曲素材",
+      "歌曲伴奏",
+      "活动",
+      "原创证明",
+      "主创说",
+      "邀请码",
+      "歌词（标签写选填，未取证是否硬必填）",
+      "私信通知粉丝"
+    ],
+    "validation_text": [
+      "选择语种",
+      "必填项不能为空",
+      "请新建或者选择一张专辑",
+      "请完善宣发内容"
+    ],
+    "ask_always": [
+      "歌曲类型 song_type",
+      "歌曲版本 version",
+      "是否 AI 作品 ai_work",
+      "专辑类型 album_type",
+      "专辑版本 album_version",
+      "发行日期 publish_timing"
+    ],
+    "ask_rule": "这九个问项一律在“开工第一步（上传第一首歌之前）”问完并落进 profile，不是在表单现场补问。前六个选择框（歌曲类型、歌曲版本、是否 AI 作品、专辑类型、专辑版本、发行日期）给三档：1 AI 帮忙填 / 2 用户自己填 / 3 不动默认；语种与曲风标签给两档：1 AI 帮忙填 / 2 用户自己填；会员包单独一问：1 AI 选 / 2 勾选 / 3 不勾选。选填项里的下拉（情绪、场景、活动、关联 Beat）逐个问，不合并成一句“要不要加标签”。任何一项没答，check-config 判 ERROR，不许先开工后补问。",
+    "ask_two_way": [
+      "语种 language",
+      "曲风标签 genre"
+    ],
+    "ask_two_way_rule": "必填但页面没有预填值的选择控件（语种、曲风标签）没有“不动默认”这一档，只问两档：1 AI 帮忙填 / 2 用户自己填；填的值必须落在闭集里，留空等于让 agent 猜。",
+    "ask_member_package": {
+      "label": "会员包",
+      "control": "checkbox",
+      "prefilled": "勾选",
+      "page": "收益设置（incomeconfig）",
+      "answers": [
+        "1 AI 选",
+        "2 勾选",
+        "3 不勾选"
+      ],
+      "modes": [
+        "ai",
+        "on",
+        "off"
+      ],
+      "note": "单独一问，不并入六个选择框；页面预勾选不等于用户同意。选「不勾选」必须主动取消勾选并回读确认，交付里写“已取消勾选”"
+    },
+    "ask_timing": "开工第一步（上传第一首歌之前）；缺答 = ERROR，挡住不发包"
+  },
+  "artist_identity": {
+    "captured": "2026-12-29",
+    "problem": "后台混用三种字符串：账号昵称、用户ID、艺人名；部分页面只显示用户ID（平台缺陷），不能拿页面上看到的当署名",
+    "order": [
+      "window.G_ARTIST_INFO (artistId + artistName，后台每页内联)",
+      "/musician/artist/profile/edit 的「艺人名」单元格",
+      "上传页 .u-artist-tag 的 title"
+    ],
+    "cross_check": "a[href*=artist?id=] 给出 artistId，与 G_ARTIST_INFO 不一致就停",
+    "never": [
+      "/api/nuser/account/get 的 profile.nickname",
+      "account.id / profile.userId",
+      "按昵称搜歌手库"
+    ],
+    "script": "scripts/cdp/extract-artist.js",
+    "bad_signal": "artistName 是纯数字、或等于 artistId → suspicious，先别填表"
   }
 }
