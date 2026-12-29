@@ -31,6 +31,7 @@
     Exit codes:
       0  usable (warnings allowed)
       2  not usable: missing key, bad type, bad enum, placeholder left, contradiction
+      3  usable but warnings were raised, and -FailOnWarn was passed (CI / pipeline gate)
 
 .PARAMETER Config
     Path to release.config.json.
@@ -42,14 +43,23 @@
 .PARAMETER Json
     Emit one JSON object instead of text.
 
+.PARAMETER FailOnWarn
+    Treat warnings as a gate failure (exit 3). Interactive runs keep exiting 0 so a
+    warning the agent has already decided on does not block the upload; CI runs pass
+    this switch so a new warning cannot slip in unnoticed.
+
 .EXAMPLE
     pwsh ./scripts/check-config.ps1 -Config 'D:\music\my-ep\release.config.json'
+
+.EXAMPLE
+    pwsh ./scripts/check-config.ps1 -Config '.ncm\release.config.json' -FailOnWarn
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$Config,
     [string]$Enums,
-    [switch]$Json
+    [switch]$Json,
+    [switch]$FailOnWarn
 )
 
 $ErrorActionPreference = 'Stop'
@@ -122,21 +132,38 @@ function Test-EnumValue([string]$field, [string]$value, [string]$rowName, [switc
     }
 }
 
-function Get-LyricLineCount([string]$path) {
+# Two lyric txt layouts are legal and both have to count the same way:
+#   body    every non-empty line is a lyric line (what a person types first)
+#   header  a short header block (title / genre / language / mood), one blank line,
+#           then the body -- the shape examples/lyrics-template.txt uses
+# The older rule ("count only what follows the first blank line") silently turned a
+# body-only file into 0 lines, which is a false ERROR on the most natural file. So:
+# treat it as a header only when a blank line appears early AND something sits above
+# it; otherwise count every non-empty line; and if the header rule yields 0, fall
+# back to the body count.
+function Get-LyricLayout([string]$path) {
     $bytes = [System.IO.File]::ReadAllBytes($path)
     $utf8 = New-Object System.Text.UTF8Encoding($false, $true)
     try { $text = $utf8.GetString($bytes) }
     catch { $text = [System.Text.Encoding]::Default.GetString($bytes) }
     $lines = @($text -split '\r?\n')
-    $firstBlank = $lines.Count
-    for ($i = 0; $i -lt $lines.Count; $i++) {
-        if ($lines[$i].Trim().Length -eq 0) { $firstBlank = $i; break }
+
+    $bodyCount = 0
+    foreach ($l in $lines) { if ($l.Trim().Length -gt 0) { $bodyCount++ } }
+
+    $headerAt = -1
+    $probe = [Math]::Min($lines.Count, 8)
+    for ($i = 0; $i -lt $probe; $i++) {
+        if ($lines[$i].Trim().Length -eq 0) { $headerAt = $i; break }
     }
-    $n = 0
-    for ($i = $firstBlank + 1; $i -lt $lines.Count; $i++) {
-        if ($lines[$i].Trim().Length -gt 0) { $n++ }
+    if ($headerAt -gt 0) {
+        $n = 0
+        for ($i = $headerAt + 1; $i -lt $lines.Count; $i++) {
+            if ($lines[$i].Trim().Length -gt 0) { $n++ }
+        }
+        if ($n -gt 0) { return [pscustomobject]@{ lines = $n; layout = 'header'; all = $bodyCount } }
     }
-    return $n
+    return [pscustomobject]@{ lines = $bodyCount; layout = 'body'; all = $bodyCount }
 }
 
 if (-not (Test-Path -LiteralPath $Config)) {
@@ -198,14 +225,29 @@ if (-not $cfg.defaults) {
         else {
             $toolVal = [string]$cfg.defaults.ai_tool
             Add-Row 'defaults.ai_tool' 'OK' $toolVal
-            # The form preselects the last used tool and only a handful of options
-            # are visible before the list is expanded, so a name outside the
-            # captured list is legal (it goes through "other" + free text) but is
-            # worth flagging: the contract page binds to the tool name.
-            if ($enumTable -and $enumTable.fields.ai_tool) {
+            # How the name reaches the form is a decision, so it is recorded instead
+            # of guessed: the platform dropdown only offers its own list, and every
+            # other generator (including the one this pipeline commonly uses) has to
+            # go through the "other" option plus a free-text name. enum = the value
+            # must be one of the captured options; custom = it deliberately is not.
+            $toolMode = [string]$cfg.defaults.ai_tool_mode
+            if ($toolMode -and @('enum', 'custom') -notcontains $toolMode) {
+                Add-Row 'defaults.ai_tool_mode' 'ERROR' 'must be one of: enum / custom'
+            } elseif ($enumTable -and $enumTable.fields.ai_tool) {
                 $toolOpts = @($enumTable.fields.ai_tool.values | ForEach-Object { [string]$_ })
-                if ($toolOpts.Count -gt 0 -and $toolOpts -notcontains $toolVal) {
-                    Add-Row 'defaults.ai_tool.list' 'WARN' ("outside the captured options (" + ($toolOpts -join ' / ') + "): on the form it is 'other' + this free-text name -- make sure the agreement page shows the same tool")
+                $inList = ($toolOpts.Count -eq 0) -or ($toolOpts -contains $toolVal)
+                if ($toolMode -eq 'custom') {
+                    if ($inList) {
+                        Add-Row 'defaults.ai_tool_mode' 'WARN' ("custom, but '{0}' is already in the captured options: use enum and pick it directly" -f $toolVal)
+                    } else {
+                        Add-Row 'defaults.ai_tool_mode' 'OK' 'custom: form path is "other" + free text (contract page shows the same name)'
+                    }
+                } elseif ($toolMode -eq 'enum') {
+                    if (-not $inList) {
+                        Add-Row 'defaults.ai_tool_mode' 'ERROR' ("enum, but '{0}' is not in the captured options (" -f $toolVal + ($toolOpts -join ' / ') + ')')
+                    }
+                } elseif ($toolOpts.Count -gt 0 -and -not $inList) {
+                    Add-Row 'defaults.ai_tool.list' 'WARN' ("outside the captured options (" + ($toolOpts -join ' / ') + "): on the form it is 'other' + this free-text name -- set defaults.ai_tool_mode='custom' to accept that on purpose, and make sure the agreement page shows the same tool")
                 }
             }
         }
@@ -296,6 +338,26 @@ if (-not $cfg.release) {
     $sched = [string]$cfg.release.schedule
     $scheds = @('once', 'daily', 'weekly', 'custom')
     if ($sched -and $scheds -notcontains $sched) { Add-Row 'release.schedule' 'ERROR' ("must be one of: " + ($scheds -join ' / ')) }
+
+    # The album form always pre-fills today's date. That is a silent decision, so
+    # the config records it: auto = keep whatever the form pre-fills (today), or an
+    # explicit YYYY-MM-DD the user asked for. Only a scheduled release without a
+    # date is a real problem, so that is the only case that raises a row when the key
+    # is missing -- otherwise every existing config would warn and warnings stop
+    # being read.
+    $relDate = [string]$cfg.release.release_date
+    $timing = [string]$cfg.defaults.publish_timing
+    if (-not (Test-Text $relDate)) {
+        if ($timing -match '(?i)timed|schedule|ding-shi') {
+            Add-Row 'release.release_date' 'ERROR' 'publish_timing is a scheduled release but release_date is missing: give YYYY-MM-DD'
+        }
+    } elseif ($relDate -eq 'auto') {
+        Add-Row 'release.release_date' 'OK' 'auto: keep the date the form pre-fills (today)'
+    } elseif ($relDate -match '^\d{4}-\d{2}-\d{2}$') {
+        Add-Row 'release.release_date' 'OK' $relDate
+    } else {
+        Add-Row 'release.release_date' 'ERROR' 'must be auto or YYYY-MM-DD'
+    }
 
     $bs = $cfg.release.batch_size
     if ($null -eq $bs) { Add-Row 'release.batch_size' 'ERROR' 'missing' }
@@ -516,11 +578,18 @@ if ($null -eq $cfg.tracks) {
             if ($expLines -gt 0) {
                 $lyr = [string]$t.lyrics
                 if ($lyr -and (Test-Path -LiteralPath $lyr)) {
-                    $n = Get-LyricLineCount $lyr
+                    $lay = Get-LyricLayout $lyr
+                    $n = $lay.lines
                     if ($n -ne $expLines) {
-                        Add-Row ("tracks[$title].lyrics") 'ERROR' ("txt has {0} lyric line(s), config says {1}" -f $n, $expLines)
+                        $hint = ''
+                        # The body-only file read as a header file (or the reverse) is
+                        # the usual cause: say which layout was detected so the fix is
+                        # "edit the txt", not "edit expected_lyric_lines".
+                        if ($lay.layout -eq 'header') { $hint = ' [header layout detected: blank line separates a header block from the body]' }
+                        else { $hint = ' [body layout: every non-empty line counts]' }
+                        Add-Row ("tracks[$title].lyrics") 'ERROR' ("txt has {0} lyric line(s), config says {1}{2}" -f $n, $expLines, $hint)
                     } else {
-                        Add-Row ("tracks[$title].lyrics") 'OK' ("{0} lines, matches config" -f $n)
+                        Add-Row ("tracks[$title].lyrics") 'OK' ("{0} lines ({1} layout), matches config" -f $n, $lay.layout)
                     }
                 } else {
                     Add-Row ("tracks[$title].lyrics") 'WARN' 'lyrics txt not found: line count unverified'
@@ -551,26 +620,40 @@ else { Add-Row 'notes_template' 'OK' 'present' }
 
 # --- summary ----------------------------------------------------------------
 $errors = @($rows | Where-Object { $_.state -eq 'ERROR' }).Count
-$warns = @($rows | Where-Object { $_.state -eq 'WARN' }).Count
-$exit = if ($errors -gt 0) { 2 } else { 0 }
+$warnRows = @($rows | Where-Object { $_.state -eq 'WARN' })
+$warns = $warnRows.Count
+$exit = if ($errors -gt 0) { 2 } elseif ($warns -gt 0 -and $FailOnWarn) { 3 } else { 0 }
 
 if ($Json) {
     [pscustomobject]@{
-        ok      = ($exit -eq 0)
+        ok      = ($errors -eq 0)
         exit    = $exit
         errors  = $errors
         warnings = $warns
+        warning_rows = @($warnRows | ForEach-Object { $_.name })
         checks  = $rows
     } | ConvertTo-Json -Depth 4
 } else {
     foreach ($r in $rows) { Write-Output ('{0,-6} {1,-34} {2}' -f $r.state, $r.name, $r.detail) }
     Write-Output '---'
-    if ($exit -eq 0) { Write-Output ("SUMMARY: config usable, {0} warning(s)" -f $warns) }
-    else {
+    if ($errors -eq 0) {
+        if ($exit -eq 3) {
+            Write-Output ("SUMMARY: config usable, {0} warning(s) -- -FailOnWarn turned them into exit 3" -f $warns)
+        } else {
+            Write-Output ("SUMMARY: config usable, {0} warning(s)" -f $warns)
+        }
+        # A warning nobody re-reads is the same as no check at all, so the names are
+        # echoed back as a to-do list at the end where the eye actually lands.
+        foreach ($w in $warnRows) { Write-Output ("WARN-ITEM {0}" -f $w.name) }
+    } else {
         Write-Output ("SUMMARY: config not usable, {0} error(s) -- fix these before filling any form" -f $errors)
         if (@($rows | Where-Object { $_.detail -eq 'still a placeholder' }).Count -gt 0) {
             Write-Output 'HINT  placeholder shapes refused: <THIS>, TODO/TBD/FIXME, XXX, ??, zhan-wei, dai-que-ren / dai-ding / dai-bu-chong'
             Write-Output 'HINT  a real value is shorter to type than an excuse; if it is genuinely unknown, leave the key out and ask the user'
+        }
+        if (@($rows | Where-Object { $_.name -eq 'tracks.titles' -or $_.name -like '*lyrics*' }).Count -gt 0) {
+            Write-Output 'HINT  lyric txt: body-only (every non-empty line counts) and header+blank+body both pass;'
+            Write-Output 'HINT  the ERROR line names the layout it detected, so fix the txt rather than expected_lyric_lines'
         }
     }
 }

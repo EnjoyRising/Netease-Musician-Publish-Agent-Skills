@@ -15,8 +15,6 @@
 
 ---
 
-<img width="1280" height="640" alt="netease-cloud-music-icon-1280x640-transparent" src="https://github.com/user-attachments/assets/3cf9963e-9417-4e22-9c03-6762faf757ae" />
-
 ## 这是什么
 
 一套「文档 + PowerShell 脚本」的 Agent 技能包：让 AI 助手在你的**真实音乐人账号**上，按**你的口径**把音轨发上线——填表、分批上传、QC 复核、签约提交、打包归档。
@@ -51,12 +49,12 @@
 - 五项必问（账号认证、曲风语种、AI 标注与工具、授权类型、作品放哪儿），一次问完，不挤牙膏
 - 选填项**逐项三选一**：`ai`（Agent 起草、你点头）/ `custom`（你给值）/ `blank`（不填）；文件类与平台选择类禁止 `ai`
 - 页面上「上次用过的」预选值不算答案，落值前再确认一句
-- 作品目录二选一：你的绝对路径，或技能目录 `releases\`
+- 作品目录二选一：你的绝对路径，或技能目录 `releases\`；**选你的目录就必须你给地址**，不让 Agent 替你猜
 
 **宿主与自动化**
 - 开工前三项自检：能枚举窗口、能截屏、能输入（含原生文件对话框）
 - **桌面由你选**（当前桌面 / 你另开的桌面），没有默认值；绝不在后台新建桌面
-- **操作方式由你选**：控件 / 键鼠 / 自动化，三种代价说清，不许悄悄升级
+- **操作方式由你选**：自动化 / 控件 / 键鼠（推荐自动化：能留 `form-dump` 结构化证据），几种代价说清，不许悄悄升级
 - **浏览器由你选**：优先已安装且已登录的那个，缺了才给候选清单，不静默安装
 - 能力缺失自动转**交接模式**：产出可照做的清单 + 如实说明没做哪几步
 
@@ -107,8 +105,19 @@ pwsh ./tests/run-smoke.ps1
 
 只发**一首歌**？直接看 [`QUICKSTART-single.md`](QUICKSTART-single.md)：六问 → 三命令 → 九个字段 → 提交 → 交代。
 
-**安装**：把仓库放进 Agent 的技能目录（如 Claude Code 的 `.claude/skills/netease-musician-publish/`），或直接把根目录交给能读文件的 Agent。没有构建步骤。
-**升级**：先删旧目录再解压——覆盖合并会把旧版本残留报成 `unexpected file(s)`。
+**安装**：把仓库放进 Agent 的技能目录（如 Claude Code 的 `.claude/skills/netease-musician-publish/`），或直接把根目录交给能读文件的 Agent。没有构建步骤。**装完（含每次升级、每次重新安装）最后一步固定是 `pwsh ./scripts/doctor.ps1`**。
+**升级**：先跑 `pwsh ./scripts/update.ps1 -Check` 看线上到底有没有比你新的版本（只读，退 4 才有得升，退 0 而显示 `local ahead` 说明你的比线上新）。确认要升就跑 `-Apply`：按清单逐文件下载、逐文件备份、逐文件落位，失败整批回滚；上游删掉的文件只列出来，要 `-Prune` 才删。不想用它也行，手动升级的路子仍然是**先删旧目录再解压**——覆盖合并会把旧版本残留报成 `unexpected file(s)`。无论哪条路，升级后都要跑 `install-manifest` + `doctor`。
+
+**没装 git 也能装**（实测：Windows 机器上 `git --version` 报 not recognized 是常态）：从 `https://github.com/EnjoyRising/Netease-Musician-Publish-Agent-Skills` 页面点 `Code → Download ZIP`，或直接抓 `https://codeload.github.com/EnjoyRising/Netease-Musician-Publish-Agent-Skills/zip/refs/heads/main`，解压后把**里层**同名目录整个拖进技能目录，改名为 `netease-musician-publish`。装完对一遍完整性：
+
+```powershell
+pwsh ./scripts/install-manifest.ps1            # 报 "verified" 且 0 unexpected 才算装好
+pwsh ./scripts/doctor.ps1                      # 装完必须跑：退非 0 就是没装好，别往下发歌
+```
+
+**装完必须跑 `doctor`**，不是"建议顺手跑一下"：`install-manifest` 只算文件账（有没有缺、有没有旧版残留），`doctor` 才算能力账（pwsh 是否 ≥7、ffmpeg / ffprobe 在不在、`cache\` 能不能写、CDP 前提齐不齐）。两个都过才算安装完成；`doctor` 出 `FAIL` 先修再谈发歌，出 `WARN` 要把"缺了会怎样"如实转述。
+
+两句提醒：① zip 里多一层 `Netease-Musician-Publish-Agent-Skills-main\`，路径别指错到外壳目录；② 解压中断会留下「看起来装好了」的空壳，`install-manifest.ps1` 就是为这个场景写的——它报缺文件就重新解压，不要手补。
 
 ## 工作流
 
@@ -136,17 +145,22 @@ flowchart LR
 
 ## 脚本
 
-九个命令，各管一段；**参数与退出码以每个脚本的 `Get-Help -Full` 为准**，这里只回答「什么时候跑哪个」。
+十个命令，各管一段；**参数与退出码以每个脚本的 `Get-Help -Full` 为准**，这里只回答「什么时候跑哪个」。
 
 | 脚本 | 什么时候跑 | 关键能力 |
 | --- | --- | --- |
 | `doctor.ps1` | 每次开工第一步 | 逐项 `OK/WARN/FAIL/INFO` + 汇总；`-Json` 供 Agent 分支 |
-| `install-manifest.ps1` | 刚拿到副本、每次打包前 | 对数 `expected/present/missing/extra`；`-Write` 重生成；`-Quiet` 只报一行 |
+| `install-manifest.ps1` | 刚拿到副本、每次打包前 | 对数 `expected/present/missing/extra`；`-Write` 重生成（每条含 `sha256`）；`-Quiet` 只报一行 |
+| `update.ps1` | 用户问「有没有新版」、副本久未更新 | `-Check` 只读比对仓库 + 发布页（默认模式）；`-Apply` 逐文件下载/备份/落位、失败整批回滚；**永不降级**，只认 `.skills\<名字>` 形状的副本；退 4 = 有新版 |
 | `check-config.ps1` | 口径落盘后、填表前 | 必填键、占位符（含「待确认」类）、枚举、平台词与别名、歌词行数、容器与曲目数一致性、AI 与工具互斥；`-Enums ''` 可跳过词表、`-Json` 供程序读 |
 | `build-manifest.ps1` | 素材收齐后 | 支持 `子目录/平铺` 两布局；解析中英双语歌词头；输出 `manifest.csv`（Excel 友好）+ `manifest.json`；`-Config` 交叉核对缺曲目 |
 | `to-wav.ps1` | 生成或收到音频后 | 转码 + 响度/真峰/削波体检；`-Apply` 归一；`-DryRun` 只测；`-PassThrough` 原生 WAV 免转码；`-Flat` 试听副本 |
 | `verify-audio.ps1` | 转码之后 | 批量验 `pcm_s16le / 44100 / 2ch / 时长`；`-MinSeconds`、`-SampleRate` |
-| `diff-form.ps1` | 填完一批、断线恢复 | 把 `form-dump.json` 跟 config（可选 manifest）逐字段对账 |
+| `diff-form.ps1` | 填完一批、断线恢复 | 把 `form-dump.json` 跟 config（可选 manifest）逐字段对账：容器名/类型/发行日期/描述、8 个标量、署名、每首情绪与场景标签集合、站内笔记；dump 里没有的键直接跳过（= 这一步没这个字段） |
+| `dump-form.ps1` | 填完一批、要留检查点（**CDP 通道**） | 页面侧提取器读回真实表单 → `form-dump.json`，附「容器未展开 / 描述为空 / 笔记为空」等 NOTE；不编值 |
+| `cdp\profile-bootstrap.ps1` | 首次用某个专用 profile 之前（浏览器关着） | 只写该 profile 的 `Preferences` / `Local State`，关掉「登录以同步 / 同步数据 / 推荐设置」提示；默认干跑，`-Apply` 才写；拒绝指向浏览器默认 profile、拒绝在浏览器运行时写 |
+| `cdp\open-page.ps1` | 每次启动浏览器后的**第一条**；也用于复查登录态 | 接管首屏空白页（`-ReuseBlank`）或新开标签（`-NewTab`）并按 target id 锁定 → 跳页 → 截图 → 输出 `login` / `viewport`；`-OsShot` 另抓整屏图、`-Raise` 置前；登录页退 3 |
+| `cdp\cdp.ps1` `cdp\click.ps1` `cdp\setfile.ps1` | 走 CDP 通道时的底层动作 | 求值 / 跳转 / 截图；真鼠标事件点击（选择器、文本、坐标三选一）；同一 WebSocket 内 query + `DOM.setFileInputFiles` 塞文件；三者都自动复用被锁定的标签 |
 | `package-release.ps1` | 验收通过后 | 合并 pending → 打 zip → 三步校验；`-DeleteSource` 需校验全过；`-CacheDir` 改暂存区 |
 | `prune-workdir.ps1` | 你同意清缓存后 | 默认干跑列大小；`-Apply` 必须配 `-Yes`；`-IncludeCache` 连技能 `cache\` 一起报 |
 
@@ -157,8 +171,9 @@ flowchart LR
 | `0` | 可用（允许 WARN） | 继续 |
 | `1` | 发现问题 / 被阻断（`diff-form` 有差异、`to-wav` 有超差、`doctor` 版本过低） | 先修再走，别带着坏工具发歌 |
 | `2` | 输入不可用（文件缺、JSON 坏、占位符残留、参数冲突、路径不对） | 补齐输入后重跑，不要绕过 |
+| `3` | 只有 `check-config -FailOnWarn` 会返回：能用但带了警告 | CI / 流水线用这套开关；交互式跑默认仍退 0，不要让已决定的警告挡住发歌 |
 
-测试脚本：`tests/run-smoke.ps1`（逻辑层，打桩 ffmpeg，217 项断言）、`tests/run-real-ffmpeg.ps1`（真机层，装过 ffmpeg 才有意义）、`tests/make-fixture.ps1`（造样例）、`tests/fake-ffmpeg.ps1`（打桩替身）。
+测试脚本：`tests/run-smoke.ps1`（逻辑层，打桩 ffmpeg，219 项断言）、`tests/run-real-ffmpeg.ps1`（真机层，装过 ffmpeg 才有意义）、`tests/make-fixture.ps1`（造样例）、`tests/fake-ffmpeg.ps1`（打桩替身）。
 
 ## 配置：`release.config.json`
 
@@ -194,7 +209,7 @@ flowchart LR
 | `paths.root` | 条件 | 绝对路径 | `custom` 时必填 |
 | `paths.cache` | ⬜ | `skill`/绝对路径 | 暂存与校验解压放哪；跑完自动清空 |
 | `automation.desktop` | ⬜ | `current`/`other` | **由你选，无默认值**；选 `other` 要能截图、能读窗口、你在场 |
-| `automation.input` | ⬜ | `controls`/`pointer`/`cdp` | 控件 / 键鼠 / 自动化，**由你选，无默认值** |
+| `automation.input` | ⬜ | `cdp`/`controls`/`pointer` | 自动化 / 控件 / 键鼠，**由你选，无默认值**（推荐 `cdp`） |
 | `automation.browser` | ⬜ | 文本 | 你选的浏览器 |
 | `notes_template` | ⬜ | 文本 | 整批统一的站内笔记文案 |
 
@@ -239,11 +254,12 @@ flowchart LR
 
 - `<LIB_ROOT>`：`paths.mode: custom` 时是你的绝对路径；`skill` 时是技能目录下 `releases\`
 - **缓存不在作品目录里**：打包暂存与校验解压落在 `<技能目录>\cache\`，跑完自动清空，删掉不影响任何作品
+- **登录态也不在作品目录里**：走 CDP 通道时浏览器 profile 落在 `<技能目录>\cdp-profile`，与 `cache\` 同级但**不属于** `cache\`——`cache\` 可以整片清，它不能（删一次就得重新扫码）。`install-manifest` 已排除它，`releases\` 与归档也不收它
 - 归档**只用 zip**：不需要装任何压缩工具，任何系统都能打开，校验方式为完整解压 + 条目数 + 抽样哈希
 
 ## 文档地图
 
-**手册（`references/`，14 篇）**
+**手册（`references/`，15 篇）**
 
 | 文档 | 管什么 |
 | --- | --- |
@@ -255,6 +271,7 @@ flowchart LR
 | `upload-playbook.md` | 阶段 3–4：入口、选文件、填表、提交、检查点 |
 | `field-spec.md` | 字段字典：取值空间、怎么问、常见坑 |
 | `ui-automation-notes.md` | 桌面自动化工程细节（条件渲染、虚拟化、假选中） |
+| `cdp-channel.md` | 第一条推荐通道：启动姿势（独立 profile + 够大的窗口）、`-NewTab` 锁定标签、扫码页截图规矩、profile 与登录态、选择器速查、Agent/用户分工 |
 | `host-control.md` | 宿主能力、桌面选择、操作方式、浏览器、交接四步 |
 | `legacy-uia-fallback.md` | 旧版回退：用系统 UIAutomation 补刀 |
 | `qc-checklist.md` | QC 清单（唯一一份：A 提交前 / B 交付前 / C 常见误判） |
@@ -262,7 +279,7 @@ flowchart LR
 | `post-release.md` | 审核、驳回、补发、申诉 |
 | `pitfalls.md` | 踩坑 → 解药，按「会卡住流程」排序 |
 
-**样例（`examples/`）**：两份配置、表单快照、清单样例、歌词模板、交接单。
+**样例（`examples/`）**：两份配置、表单快照（`form-dump` 的真实形状）、清单样例、歌词模板（表头排版）、交接单。
 
 **入口文档**：[`SKILL.md`](SKILL.md)（模型与不变量）、[`QUICKSTART-single.md`](QUICKSTART-single.md)（最短路径）、[`AGENTS.md`](AGENTS.md)（Agent 入口与顺序）。
 
@@ -274,11 +291,12 @@ flowchart LR
 | `build-manifest` | ✅ | 子目录与平铺两种布局、缺 WAV、`-Config` 交叉核对 |
 | `to-wav` | ⚠️ 逻辑已测，真机未测 | 假 ffmpeg 验了参数拼装、响度解析与四种判定；`-PassThrough` 路径用真 WAV 验过。真机跑 `tests/run-real-ffmpeg.ps1`（本仓库未标真机通过） |
 | `verify-audio` | ✅ | 由另一位使用者在装了 ffprobe 的机器上双向验证 |
-| `diff-form` | ✅ | 一致 / 字段不符 / 缺曲目 / 多曲目 / 行数不符 |
+| `diff-form` | ✅ | 一致 / 字段不符 / 缺曲目 / 多曲目 / 行数不符 / 标签集合差异 / 容器字段差异 |
+| `dump-form` + `cdp\*` | ✅ 单机实测 | 对真实上传页跑通（字段空 + NOTE 降级、不编值）；`click.ps1` 负例抛可读错误；换机后需自备调试端口与登录态 |
 | `package-release` | ✅ | 单一 zip，三步校验，删源门禁正反两面，跑完不留残渣 |
 | `prune-workdir` | ✅ | 默认干跑；`-Apply` 缺 `-Yes` 退 2；`tracks\` 无 WAV 退 2；只删过程目录 |
 | `install-manifest` | ✅ | 完整副本 0 缺；半解压退 2；旧版残留报 `unexpected file(s)` |
-| `run-smoke` | ✅ 217/217 | **打桩 ffmpeg**：验的是逻辑不是真机，全绿只说明逻辑对 |
+| `run-smoke` | ✅ 219/219 | **打桩 ffmpeg**：验的是逻辑不是真机，全绿只说明逻辑对 |
 | `run-real-ffmpeg` | ⏭️ 本机未跑 | 真生成正弦 → 编码 → 转码 → ffprobe 验 `pcm_s16le / 44100 / 2ch` |
 | GUI 上传段 | 手册，非代码 | 依赖宿主桌面能力；判定与交接见 `references/host-control.md` |
 | 专辑曲目排序 | ⚠️ 未取证 | 后台能否拖拽排序未验证，文档不写操作步骤 |
@@ -340,6 +358,15 @@ flowchart LR
 
 | 版本 | 内容 |
 | --- | --- |
+| 1.18.0 | **更新不再靠手动重下**：新增 `scripts/update.ps1`。`-Check`（默认，只读）同时读仓库（`SKILL.md` + 清单）与发布页，取两边较高版本，打印差在哪些文件；`-Apply` 按清单**逐文件**从 raw 取，只下载哈希不同的那些（不展开 zip，因此不会整包覆盖），顺序是「全量下到 `cache\update\stage-<utc>\` 并逐个对清单哈希 → 逐个备份到 `backup-<utc>\` → 逐个落位 → 落完再验一遍」，任何一步失败**整批回滚**退 2；所有写入过 `Assert-Inside`（清单里的 `..` 写不出副本）；上游删掉的文件只报 `ONLY-HERE`，`-Prune` 才删且先备份。三条规矩：**永不降级**（本地不低于远端就 `local ahead` 退出，`-Force` 只在「版本相同文件不同」时解锁）；**只认 `.skills\<名字>` 形状的副本**，含 `.git` 直接 REFUSED 退 2；发布页与仓库不一致时取高并点名（实测现在仓库 1.18.0、release 还停在 1.15.0，只认发布页反而会降级）。配套：`install-manifest.json` 每条新增 `sha256`（以前只有 `bytes`，同字节数的改动看不见），`install-manifest.ps1` 校验仍只比路径，所以换行符不同的检出照样算完整；`doctor` 的脚本清单纳入 `update.ps1` |
+| 1.17.6 | **聚焦改成显式请求**：`-OsShot` 不再自动抢前台（以前一次检查点截图就会把浏览器从用户正在做的事前面拉过来）。CDP 的求值、派发点击、`DOM.setFileInputFiles` 本来就不需要 OS 焦点，只需要窗口没最小化、屏幕没锁。现在不带 `-Raise` 时只**只读检查**窗口在不在前台，并用 `os_shot_in_front` 如实标注这张窗口图能不能当证据；`-Raise` 仍会抢前台并校验结果（扫码页、交付证据必须带）。冒烟新增 3 项 |
+| 1.17.5 | **把三条已议定的边界写进文档**（`cdp-channel.md` §2.6）：不换内核（Chrome for Testing 约 180 MB、Chromium 最低也在 100 MB 量级，"精简版"省不掉这个体积）、不处理账户头像（删了会被 Windows SSO 写回，判据是同步关没关而不是头像挂没挂）、不动设备（只准写 `<技能目录>\cdp-profile`）。目的是遇到"浏览器又冒提示"时不再重开换浏览器的讨论；冒烟新增 3 项盯这三条 |
+| 1.17.4 | **三处"看着成功其实没成功"的修补**：① `-OsShot` 从"整屏抓图"改为**抓浏览器窗口矩形**——整屏抓图在其他窗口压在前面时只是把那个窗口拍下来，等于没证据；`-Raise` 改用 `AttachThreadInput` 并把结果用 `GetForegroundWindow` 校验，`raised` 不再谎报 `true`。② `open-page.ps1` 不再固定睡 6 秒：改为**轮询到二维码真的渲染出来**（`qr_rendered` / `waited_ms`），冷 profile 上"登录卡是空的"再也不会被当成扫码页发出去。③ `profile-bootstrap.ps1` 写错了文件——`Preferences` 落在 user-data-dir 根上（Chromium 不读），现在写进 `Default\Preferences`；同时删掉无效的 `distribution.*` 键。另新增 `cdp-channel.md` §2.5：机器上别的程序（Kimi 桌面端）经 `HKCU` 外部扩展指针每次启动塞一个带调试权限的扩展，启动参数加 `--disable-extensions` 即可（实测：等 15 秒也不装）；冒烟新增 6 项 |
+| 1.17.3 | **一个运行只有一个标签**：`open-page.ps1` 新增 `-ReuseBlank`，接管浏览器启动时那个 `about:blank` 占位页、导航到目标并锁 id——启动参数继续留空白页（业务地址写进启动参数会让浏览器自己的提示叠在业务页上、丢掉 id 锁定、还可能与 302 竞争），但不再留下"空白页 + 工作页"两个标签；没有空白页可接管时自动退回 `-NewTab` 并给出提示。`-ReuseBlank` 与 `-NewTab` 互斥，同时给直接报错；冒烟新增 4 项 |
+| 1.17.2 | **浏览器自带提示的治理**：新增 `scripts/cdp/profile-bootstrap.ps1`（默认干跑，`-Apply` 才写），首次启动前把专用 profile 标成「已见过首次运行」——只改该 profile 的 `Preferences` / `Local State`，**不写注册表、不动机器、不影响用户日常浏览器**；护栏两条：拒绝指向默认 profile、浏览器运行时拒绝写。同时承认一个实测事实：`Page.captureScreenshot` **拍不到浏览器 UI**，「同步浏览数据」这类弹窗会把二维码盖住而页面图依然干净——`open-page.ps1` 因此新增 `-OsShot`（整屏图）与 `-Raise`（置前），扫码前的判据改为**看整屏图**；`cdp.ps1` 超时不再泄漏 WebSocket 取消异常，改为直说「疑似浏览器级弹窗占着窗口，别盲重试」；冒烟新增 6 项 |
+| 1.17.1 | **安装完成的判据收紧**：`install-manifest` 只算文件账，`doctor` 才算能力账，所以「装完了」的最后一步固定是 `doctor`（退非 0 = 没装好，不许往下发歌）。SKILL §10 把它写成第一条铁律，README「安装/升级」段与 `QUICKSTART-single.md` 同步改口，冒烟新增 4 项盯这条规则 |
+| 1.17.0 | 第二次实发后按踩坑改版：**CDP 会话不再按网址猜窗口**——`Open-CdpSession` 改为「自己开标签（`/json/new`）→ 记下 target id → 之后全部按 id 复用」，id 记在 `cache\cdp\target.json`，网址匹配降级为兜底并输出 `target_source`/`warning`（全新 profile 首次启动的「登录以同步」流程窗在 CDP 里也是 `page`，旧逻辑会连到它，表现为命令超时与半截截图）；**新增 `scripts/cdp/open-page.ps1`**——一条命令开标签+跳页+截图+报落点，输出 `login` / `viewport`，登录页退 3；**扫码页规矩写死**——落到 `/login` 必须把截图发到对话里、并先确认 `viewport` 够宽再请人扫（窗口窄时登录卡被裁，二维码直接看不见，启动参数补 `--window-size=1500,1100`）；**口径收紧**——`paths.mode: custom` 必须由用户给出绝对路径，不给就停在那一问，禁猜禁占位；**操作方式顺序调整**——自动化（CDP）改为第 1 项并标推荐（理由是文件对话框为零 + 可 `form-dump` 对账），控件、键鼠顺延，仍然无默认值 |
+| 1.16.0 | 实发一首《晚风啊》后按踩坑改版：**修错**——歌词 txt 的「表头+空行+正文」排版不再被算成 0 行（`check-config` 会写明它按哪种排版在数）；`check-config` 增 `-FailOnWarn`（退 3）与 `WARN-ITEM` 回显；`diff-form` 扩到 v2（容器名/类型/发行日期/描述、署名、情绪与场景标签集合、站内笔记，dump 无键即跳过）；**补能力**——新增 CDP 通道（`cdp\cdp.ps1` / `click.ps1` / `setfile.ps1` / `extract-form.js`）与 `dump-form.ps1`，让检查点由脚本产出而不是手抄，`references/cdp-channel.md` 记下五个反复踩的页面事实；**补口径**——`defaults.ai_tool_mode`（enum/custom 三态）取代「工具名不在列表只 WARN」的糊判、`release.release_date` 记下被静默预填的发行日期；AI 工具词表补到实测 10 项、专辑类型补 DEMO；上传手册改回真实 UI（专辑表单 6 字段、两个 textarea 的 placeholder、「保 存」按钮、收益页可能不存在、作品管理真实路径）；冒烟 219 项 |
 | 1.15.0 | 首个对外开源版本：四种容器 × 三种素材来源 × 两种日程的通用发布流程；9 个命令（环境自检 / 完整性核对 / 配置门禁 / 清单 / 转码体检 / 规格校验 / 表单对账 / 打包三步校验 / 安全清理）；14 篇手册 + 6 份样例；`release.config.json` 全字段校验（占位符、平台词与别名、歌词行数、容器一致性、AI 与工具互斥、标签上限、选填三态、作品目录、缓存位置）；桌面 / 操作方式 / 浏览器 / 封面来源全部改为用户选择、无默认值；归档单一 zip + 技能目录 `cache\`；217 项冒烟断言（含文档自洽断言） |
 
 更早的实验性编号（2.x）为内部迭代记录，未随开源版发布。

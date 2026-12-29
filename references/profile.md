@@ -97,13 +97,13 @@
 
 ### 操作方式（`automation.input`）
 
-> 页面我这边有三种碰法，你选一种：1 = 控件（读控件本身来点，不点坐标，最稳）；2 = 键鼠（按坐标点，有些裁剪窗只能这样，但可能点偏）；3 = 自动化（页面里跑脚本直连，文件对话框都不弹，但浏览器得开调试端口）。
+> 页面我这边有几种碰法，你选一种：1 = 自动化（页面里跑脚本直连，文件对话框都不弹，还能把表单读回来对账，**推荐**；浏览器得开调试端口，第一次要你扫一次码）；2 = 控件（读控件本身来点，不点坐标，很稳但拿不到结构化证据）；3 = 键鼠（按坐标点，有些裁剪窗只能这样，但可能点偏）。
 
 | 选项 | 配置 | 说明 |
 | --- | --- | --- |
-| 1 控件 | `automation.input: "controls"` | 无障碍树/UI 控件动作 + 键盘；不点坐标，最稳 |
-| 2 键鼠 | `automation.input: "pointer"` | 允许坐标兜底，但**每次点击后必须回读**控件值或截图 |
-| 3 自动化 | `automation.input: "cdp"` | 页面脚本直连；先确认浏览器带调试端口，确认不了就退回问他 |
+| **1 自动化 · 推荐** | `automation.input: "cdp"` | 页面脚本直连；先确认浏览器带调试端口。启动后第一条命令是 `scripts/cdp/open-page.ps1 -NewTab`（自己开标签、按 id 锁定），落到扫码页截图发人 |
+| 2 控件 | `automation.input: "controls"` | 无障碍树/UI 控件动作 + 键盘；不点坐标，很稳，但没有 `form-dump` 这种可对账的证据 |
+| 3 键鼠 | `automation.input: "pointer"` | 允许坐标兜底，但**每次点击后必须回读**控件值或截图 |
 
 ```json
 "automation": { "desktop": "current", "input": "controls", "browser": "Edge" }
@@ -118,6 +118,8 @@
 
 > 这批东西你想放哪儿？1 = 你自己的目录（给我一个绝对路径），2 = 就放在技能目录里，我用 `<技能目录>\releases\<RELEASE>` 给你分好，方便一块儿管。
 
+**选 1 就必须由他给出地址。** 他不给地址，这一问就没答完：不许自己挑一个"看起来整齐"的地方（`D:\Music`、桌面、`文档`、当前工作目录都不算），不许写相对路径，不许留着 `<LIB_ROOT>` 之类的占位符先往下走。地址要写到盘符（`D:\Music\lib`），写到文件夹为止，不要指定到某一首歌。`check-config` 对 `mode: custom` 而 `root` 空 / 相对 / 占位符一律判 **ERROR**，退 2——那时要回去问，不是改配置绕过。
+
 | 选择 | 配置 | 实际落点 | 注意 |
 | --- | --- | --- | --- |
 | 1 自定义目录 | `"paths": { "mode": "custom", "root": "D:\\Music\\lib" }` | `<root>\<RELEASE>\…`，配置在 `<root>\.ncm\release.config.json` | `root` 必须是**绝对路径**；写文件名/相对名会被 `check-config` 拒 |
@@ -130,6 +132,7 @@
 规则：
 
 - 只问一次，之后按配置跑；**不许自己挑一个"看起来更整齐"的地方**。
+- **`mode: custom` 的地址只能来自用户**：他没给就停在这一问（见上文），不许从"他上次用的目录""这台机器上常见的音乐盘"里推断。
 - `mode: skill` 时不要再填 `root`（填了只会 WARN，说明你两处口径打了架）。
 - 换目录要整批一起搬，不许一半在新目录、一半在旧目录——`build-manifest` 只扫一个根。
 - **缓存不跟着作品走**：打包暂存、校验解压、下载中转一律落 `<技能目录>\cache\`（`paths.cache` 默认 `skill`），无论作品放哪儿都不散落在 `%TEMP%`。要换地方就写绝对路径，写相对名会被拒。
@@ -166,6 +169,7 @@
     "genre": "<GENRE>",
     "ai_work": true,
     "ai_tool": "<AI_TOOL>",
+    "ai_tool_mode": "enum|custom",
     "song_type": "<SONG_TYPE>",
     "version": "<VERSION>",
     "publish_timing": "<PUBLISH_TIMING>",
@@ -185,6 +189,7 @@
     "cover": "<COVER_PATH>",
     "cover_source": "ai|user",
     "cover_tool": "<COVER_TOOL>",
+    "release_date": "auto|<YYYY-MM-DD>",
     "schedule": "once|daily|weekly",
     "batch_size": 10
   },
@@ -204,17 +209,19 @@
 | `artist` | 是 | 平台上的艺人名，用来核对署名是否自动带入 |
 | `account.*` | 是 | `verified` 未认证时上传可能被挡；`ai_agreement_accepted` 只约束 `ai_work=true` 的那批，`ai_work=false` 时它是 `false` 也不影响流程 |
 | `defaults.genre` / `language` | 是 | 一批一值；同一容器内不混用，混用等于自毁标签 |
-| `defaults.ai_tool` | 仅 AI 作品必填 | `ai_work=false` 时必须留空（填了会 WARN，因为非 AI 发布不该出现工具名）；**填的是用户确认过的工具，不是页面预选值**；已收集的选项只有 `Suno` 与 `其他`，填别的工具名同样合法——表单路径是「其他」+ 自由文本，`check-config` 对此只 WARN |
+| `defaults.ai_tool` | 仅 AI 作品必填 | `ai_work=false` 时必须留空（填了会 WARN，因为非 AI 发布不该出现工具名）；**填的是用户确认过的工具，不是页面预选值**；平台下拉的选项见 `assets/platform-enums.json` 的 `ai_tool.values`（实测 10 项），列表里没有的工具名同样合法——表单路径是「其他」+ 自由文本 |
+| `defaults.ai_tool_mode` | 建议 | `enum` = 就在下拉列表里，直接点选；`custom` = 列表里没有，故意走「其他」+ 自由文本。写清楚之后 `check-config` 才能把"故意"和"写错"分开：`enum` 但不在列表 → ERROR，`custom` 但本来就在列表 → WARN，不写 → 不在列表就 WARN |
 | `defaults.license` | 是 | 一次授权决定长期分发权利 |
 | `defaults.artist_mode` | 建议 | `keep` = 不动表单预填的歌手名（默认建议，最稳）；`custom` = 换成用户给的名字。**这条要问，别默认**：预填值是账号默认，不是用户这次的决定 |
 | `defaults.artist_custom` | 仅 `custom` | 用户给的歌手名；`keep` 时必须留空（填了会 WARN） |
+| `release.release_date` | 建议 | 专辑表单**预填今天**，不记录就等于静默定了一个日期。`auto` = 就用预填的今天；`YYYY-MM-DD` = 用户点过具体日期。`publish_timing` 是定时发布时缺这条会 ERROR |
 | `release.unit` / `batch_size` | 是 | 决定入口与批次，见 `references/release-planning.md` |
 | `release.cover_source` | 建议 | `ai`（生成工具做的）或 `user`（用户自有：画、拍、设计、授权图）。两边都合法，**不填只 WARN**；填了就决定下一步是「去做图」还是「去要图」 |
 | `release.cover_tool` | 仅 `cover_source=ai` | 哪个工具/模型做的封面，便于下一代复现；`cover_source=user` 时留空 |
 | `optional` | 建议 | 每个选填项三种处理之一：`ai`（起草后用户点头）/ `custom`（用户给值）/ `blank`（不填）。文件类与平台选择类只允许 `custom` / `blank`，见 §2.5 |
 | `tracks[]` | 是 | 每首的标题、wav、歌词、标签；份数以容器实际为准 |
 | `automation.desktop` | 建议 | 这次在哪个桌面跑：`current`（用户当前看的）/ `other`（他自己开的）。**没有默认值**，缺了只 WARN 且提示去问，见 §2.6 |
-| `automation.input` | 建议 | 填表通道，**由用户点**：`controls`（控件+键盘）/ `pointer`（键鼠坐标兜底）/ `cdp`（页面脚本直连）。缺了只 WARN 且提示去问，见 §2.6 |
+| `automation.input` | 建议 | 填表通道，**由用户点**：`cdp`（页面脚本直连，**推荐**，能留 `form-dump` 对账）/ `controls`（控件+键盘）/ `pointer`（键鼠坐标兜底）。缺了只 WARN 且提示去问，见 §2.6 |
 | `paths.mode` | 建议 | 作品放哪儿：`custom`（用户自己的绝对路径）/ `skill`（技能目录下 `releases/`）。缺了只 WARN，见 §2.7 |
 | `paths.root` | 建议 | `mode: custom` 时的绝对路径；相对路径与被占位符的路径都 ERROR |
 | `paths.cache` | 可选 | 缓存放哪儿：`skill`（默认，`<技能目录>\cache\`）或一个绝对路径。缺了只 WARN，见 §2.7 |
@@ -233,16 +240,17 @@ profile 不是"给人看的备忘录"，它是**这条流水线唯一的输入**
 - **占位符就是错误，而且不只一种形状**：`<GENRE>` 这类尖括号模板、`TODO/TBD/FIXME`、`XXX`、`??`、「占位」、「待登录确认 / 待定 / 待补充」一律判 2。写「等登录后确认」当备忘，等于这道门禁形同虚设——**没确认的值根本不要写进 config**，去问用户。
 - 校验内容：必填键、枚举值（`release.unit` / `schedule`）、`ai_work=true` 但 `ai_tool` 空、单曲塞了 2 首、同名曲目重复、`batch_size` 超范围。
 - **平台用词校验**：语种 / 曲风 / 授权 / 每首的情绪与场景会对照 `assets/platform-enums.json`。写了平台不认的别名（「华语」「非独家」）或闭集外的词（「怀旧」「通勤」「深夜」）直接退 2，并告诉你该改成什么。
-- **歌词行数交叉核对**：`defaults.expected_lyric_lines` 会和 `tracks[].lyrics` 的 txt 实际行数比对，不一致退 2——这一项专门防「配置写 21 行、音频只唱了 10 行」。
+- **歌词行数交叉核对**：`defaults.expected_lyric_lines` 会和 `tracks[].lyrics` 的 txt 实际行数比对，不一致退 2——这一项专门防「配置写 21 行、音频只唱了 10 行」。txt 的两种合法排版（纯正文 / 表头+空行+正文）都认，报错行会写明它按哪种在数，见 `references/field-spec.md` §5.1。
 - 不想用词表校验时可以 `-Enums ''` 关掉，但那就等于自愿放弃这层保护。
 
 写完之后，各脚本的消费关系是固定的：
 
 | 脚本 | 读 config 的哪些字段 | 用途 |
 | --- | --- | --- |
-| `scripts/check-config.ps1` | 全部 + `assets/platform-enums.json` | 开工门禁（含平台用词与歌词行数） |
+| `scripts/check-config.ps1` | 全部 + `assets/platform-enums.json` | 开工门禁（含平台用词与歌词行数）；`-FailOnWarn` 时 WARN 也退 3，供 CI 用 |
 | `scripts/build-manifest.ps1 -Config` | `tracks[].title`、`defaults.expected_lyric_lines` | config 承诺的曲子必须存在于磁盘，否则退 2 |
-| `scripts/diff-form.ps1 -Config` | `release.name`、`defaults.*`、`tracks[].title` | 与页面 dump 对账 |
+| `scripts/dump-form.ps1` | 不读 config，只读页面 | 产出 checkpoint（`form-dump.json`），字段形状即 `diff-form` 的输入 |
+| `scripts/diff-form.ps1 -Config` | `release.name`/`unit`/`release_date`、`defaults.*`、`artist`、`tracks[].title`/`mood`/`scene`、`notes_template` | 与页面 dump 对账（标签集合、笔记、容器字段都在比对范围内） |
 | 人工/Agent | `defaults.*`、`release.*`、`notes_template` | 填表取值，**不许自行改写** |
 
 `defaults.expected_lyric_lines` 建议**必填**：不填只是少一道校验，会让「歌词与演唱不一致」这个最狠的驳回点完全裸奔。它的含义是「这首实际唱了多少行」，不是「模板要求几行」。

@@ -1,11 +1,15 @@
 {
-  "_comment": "页面检查点样例（脱敏）。每批填完表、点下一步之前写一份，断线恢复时与 release.config.json 对账：scripts/diff-form.ps1 -Dump <this> -Config <config> -Manifest <manifest.csv>。字段名必须与 config 的 defaults 对齐。",
-  "release": "<RELEASE_NAME>",
+  "_comment": "页面检查点样例（脱敏）。这份形状 = scripts/cdp/extract-form.js 的真实输出，也是 scripts/diff-form.ps1 的唯一输入。别手抄：CDP 通道下用 scripts/dump-form.ps1 -Out <this> 生成；当前页面没有的键会整键缺失，缺失在 diff-form 里表示「这一步没有这个字段」，不表示「字段是空的」。",
   "saved_at": "<ISO-8601>",
+  "_page": "https://music.163.com/musician/artist/manage/album/nalbum/upload?...",
+  "release": "<RELEASE_NAME>",
   "container": {
-    "album_id": "<ALBUM_ID>",
+    "album_id": "<ALBUM_ID | unknown-pending>",
+    "name": "<RELEASE_NAME>",
     "type": "Single | EP | 专辑 | 精选集 | 合集 | DEMO",
-    "description_filled": true
+    "release_date": "<YYYY-MM-DD>",
+    "description_filled": true,
+    "version": "<专辑版本>"
   },
   "fields": {
     "language": "<LANGUAGE>",
@@ -14,13 +18,16 @@
     "ai_tool": "<AI_TOOL>",
     "song_type": "<SONG_TYPE>",
     "version": "<VERSION>",
-    "license": "<LICENSE>"
+    "publish_timing": "<PUBLISH_TIMING>",
+    "artist": "<FORM_PREFILLED_ARTIST>"
   },
   "tracks": [
     {
       "title": "<TITLE-A>",
       "lyric_lines": 21,
       "filled": true,
+      "mood": ["<MOOD_1>"],
+      "scene": ["<SCENE_1>"],
       "credits_done": true,
       "cover_saved": true
     },
@@ -28,6 +35,8 @@
       "title": "<TITLE-B>",
       "lyric_lines": 18,
       "filled": false,
+      "mood": ["<MOOD_2>"],
+      "scene": ["<SCENE_2>"],
       "credits_done": false,
       "cover_saved": true
     }

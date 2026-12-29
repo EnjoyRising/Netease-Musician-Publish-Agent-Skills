@@ -32,6 +32,7 @@
     "name": "<RELEASE_NAME>",
     "cover": "<LIB_ROOT>\\<RELEASE>\\cover.jpg",
     "cover_source": "user",
+    "release_date": "auto",
     "schedule": "once",
     "batch_size": 1
   },

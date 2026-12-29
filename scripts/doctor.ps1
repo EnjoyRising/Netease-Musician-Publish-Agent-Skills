@@ -76,7 +76,7 @@ $missingRefs = $needRefs | Where-Object { -not (Test-Path -LiteralPath (Join-Pat
 Add-Row 'layout:references' $(if ($refCount -ge 14 -and $missingRefs.Count -eq 0) { 'OK' } else { 'FAIL' }) ("{0} files" -f $refCount) $(if ($missingRefs.Count -eq 0) { '' } else { 'missing: ' + ($missingRefs -join ', ') })
 
 $scriptDir = Join-Path $repo 'scripts'
-$needScripts = @('build-manifest.ps1', 'package-release.ps1', 'verify-audio.ps1', 'doctor.ps1', 'check-config.ps1', 'diff-form.ps1', 'to-wav.ps1', 'install-manifest.ps1', 'prune-workdir.ps1')
+$needScripts = @('build-manifest.ps1', 'package-release.ps1', 'verify-audio.ps1', 'doctor.ps1', 'check-config.ps1', 'diff-form.ps1', 'to-wav.ps1', 'install-manifest.ps1', 'prune-workdir.ps1', 'update.ps1')
 $missingScripts = $needScripts | Where-Object { -not (Test-Path -LiteralPath (Join-Path $scriptDir $_)) }
 Add-Row 'layout:scripts' $(if ($missingScripts.Count -eq 0) { 'OK' } else { 'WARN' }) $(if ($missingScripts.Count -eq 0) { '{0} files' -f $needScripts.Count } else { 'missing: ' + ($missingScripts -join ', ') }) ''
 

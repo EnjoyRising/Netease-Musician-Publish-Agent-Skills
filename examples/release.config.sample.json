@@ -1,5 +1,5 @@
 {
-  "_comment": "发布配方样例（已脱敏）。复制到仓库之外使用：<LIB_ROOT>\\.ncm\\release.config.json；含账号信息，不要提交到 git。expected_lyric_lines 填「这首实际唱了多少行」，check-config 会拿它跟 txt 行数交叉核对。",
+  "_comment": "发布配方样例（已脱敏）。复制到仓库之外使用：<LIB_ROOT>\\.ncm\\release.config.json；含账号信息，不要提交到 git。expected_lyric_lines 填「这首实际唱了多少行」，check-config 会拿它跟 txt 行数交叉核对（纯正文 / 表头+空行+正文两种排版都认）。ai_tool_mode 写清 ai_tool 是直接在下拉里选(enum)还是要走「其他」+自由文本(custom)；release_date 记专辑表单的发行日期，auto=用页面预填的今天。",
   "artist": "<ARTIST>",
   "account": {
     "verified": true,
@@ -10,6 +10,7 @@
     "genre": "<GENRE>",
     "ai_work": true,
     "ai_tool": "<AI_TOOL>",
+    "ai_tool_mode": "enum",
     "song_type": "<SONG_TYPE>",
     "version": "<VERSION>",
     "publish_timing": "<PUBLISH_TIMING>",
@@ -32,6 +33,7 @@
     "name": "<RELEASE_NAME>",
     "cover": "<LIB_ROOT>\\<RELEASE>\\cover.jpg",
     "cover_source": "ai", "cover_tool": "<COVER_TOOL>",
+    "release_date": "auto",
     "schedule": "once",
     "batch_size": 10
   },

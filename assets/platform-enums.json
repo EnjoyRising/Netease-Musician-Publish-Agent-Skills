@@ -93,11 +93,45 @@
     "ai_tool": {
       "label": "AI 工具",
       "closed": false,
-      "values": ["Suno", "其他"],
-      "aliases": {},
+      "values": [
+        "Suno AI",
+        "Udio AI",
+        "天音",
+        "海绵音乐",
+        "启明星AIGC平台",
+        "天工AI音乐",
+        "bgm猫",
+        "Mureka",
+        "网易天音AI写歌",
+        "其他"
+      ],
+      "aliases": {
+        "Suno": "Suno AI",
+        "Udio": "Udio AI"
+      },
+      "alias_note": "键名必须大小写唯一：ConvertFrom-Json 不区分大小写，同时写 Suno 和 suno 会让整个词表解析失败",
       "default_selected": "last used tool",
       "choice_order": ["current", "<platform tools, in dropdown order>", "other"],
-      "note": "问的是「标不标 AI 作品 + 标的话用哪个工具」，不是「不标 AI 用哪个工具」。选项顺序固定三段：1 先给「当前用的工具」（这轮实际生成它的那一个，Agent 从上下文就知道，作为第一项）；2 其余按平台下拉里展示的 AI 工具逐个列出；3 最后一项是「其他」→ 自定义自由文本。页面预选的第一项只是上次用过的默认值，不是答案；实测共 10 项、无「豆包」，默认可见 6 项"
+      "custom_text_placeholder": "请输入其他AI工具名称",
+      "note": "问的是「标不标 AI 作品 + 标的话用哪个工具」，不是「不标 AI 用哪个工具」。选项顺序固定三段：1 先给「当前用的工具」（这轮实际生成它的那一个，Agent 从上下文就知道，作为第一项）；2 其余按平台下拉里展示的 AI 工具逐个列出；3 最后一项是「其他」→ 自定义自由文本。页面预选的第一项只是上次用过的默认值，不是答案。2026-12-29 实测下拉共 10 项、无「豆包」类、默认可见 6 项。列表里没有的工具照样能发：选「其他」后在 placeholder 为「请输入其他AI工具名称」的文本框里填名字，配置里写 ai_tool_mode=custom"
+    },
+    "album_type": {
+      "label": "专辑类型",
+      "closed": true,
+      "values": ["Single", "EP", "专辑", "精选集", "合集", "DEMO"],
+      "aliases": {
+        "single": "Single",
+        "单曲": "Single",
+        "ep": "EP",
+        "迷你专辑": "EP",
+        "album": "专辑",
+        "大碟": "专辑",
+        "compilation": "精选集",
+        "合辑": "合集",
+        "demo": "DEMO",
+        "小样": "DEMO"
+      },
+      "note": "容器类型决定首数与审核窗口，不决定歌词行数。diff-form 做单曲/EP/专辑/精选集/合集/DEMO 的双向归一比对；容器是「系列」时这一项跳过（系列走单独链路）"
     },
     "song_type": {
       "label": "歌曲类型",

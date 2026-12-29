@@ -14,7 +14,7 @@
 
 把这六项写进 `release.config.json`，`release.unit` 填 `single`，`tracks` 只放 1 首。
 
-**动手指之前还有两问**（`automation` 块）：**桌面**——1 = 你现在看的这个（推荐）/ 2 = 你另开的桌面或虚拟机；**操作方式**——1 = 控件 / 2 = 键鼠 / 3 = 自动化。两项都**没有默认值**，他没答就不开工，见 `references/profile.md` §2.6。
+**动手指之前还有两问**（`automation` 块）：**桌面**——1 = 你现在看的这个（推荐）/ 2 = 你另开的桌面或虚拟机；**操作方式**——1 = 自动化（**推荐**，能留结构化证据）/ 2 = 控件 / 3 = 键鼠。两项都**没有默认值**，他没答就不开工，见 `references/profile.md` §2.6。
 
 ## 第 1 步：三条命令（缺依赖先问用户要不要装）
 
@@ -25,6 +25,12 @@
 ```
 
 音频是 m4a 就先 `./scripts/to-wav.ps1 -Root '<RELEASE>\_raw' -OutDir '<RELEASE>\tracks'`，再加 `-Apply` 归一。输出是 `tracks\<曲名>\<曲名>.wav`（每首一个子文件夹，上传时贴这个路径才找得到）；`-OutDir` 不存在会自己建（报告里打 `(created just now)`），不用手动 mkdir。只想试听的临时副本才用 `-Flat`。
+
+**没装 git 时怎么拿到这份技能**：GitHub 页面 `Code → Download ZIP`，解压后把里层同名目录放进技能目录改名 `netease-musician-publish`，再跑 `./scripts/install-manifest.ps1` 核对完整性（详见 `README.md`「安装」段）。
+
+**装完必须跑 `./scripts/doctor.ps1`**：`install-manifest` 只证明"文件都在"，证明不了"这台机器跑得动"（pwsh 版本、ffmpeg、cache 可写、CDP 前提）。顺序固定为 `install-manifest` → `doctor`，`doctor` 退非 0 就是没装好，不许往下发歌。
+
+**选了「3 自动化（CDP）」的话**，第 1 步之后多两条：浏览器要以 `--remote-debugging-port=9222` + 独立 `--user-data-dir` 启动（默认 profile 开不出端口），并请用户本人扫码登录一次；填完表用 `./scripts/dump-form.ps1` 落检查点、`./scripts/diff-form.ps1` 对账。三个必踩的坑见 `references/cdp-channel.md`。
 
 ## 第 2 步：填表 9 个字段
 
@@ -38,17 +44,22 @@
 | 情绪 / 场景 | `assets/platform-enums.json` 的闭集 |
 | 是否 AI 作品 | 第 0 步的答案（用户定） |
 | AI 工具（仅 AI=是） | 实际工具名；选「其他」要填自由文本；标「否」则整栏留空 |
-| 歌词 | 整段粘贴后复核行数；内容对不对不替用户下结论（听校默认不做） |
+| 歌词 | 整段粘贴后复核行数；内容对不对不替用户下结论（听校默认不做）。txt 两种排版都认：纯正文，或「表头 + 空行 + 正文」——后者只数空行之后的行 |
 | 歌手署名 | `artist_mode`：`keep` 不动预填值，`custom` 才替换 |
-| 封面 | 先问清来源：用户自有，还是用工具生成；上传后**必须保存裁剪窗**；门槛「大于 640×640」 |
+| 封面 | 先问清来源：用户自有，还是用工具生成；上传后**必须点「保 存」**（按钮上真有空格）；门槛「大于 640×640」 |
 
 笔记（站内笔记框）必填，私信框留空。
 
+**专辑表单另有 6 个字段**（专辑名 / 类型 / 发行日期 / 描述 / 版本 / 封面），入口是 `.albuminfobar-input` 打开的选专辑浮层；发行日期**预填今天**，配置里用 `release.release_date`（`auto` = 就用预填值）记下来，否则等于静默定了一个日期。
+
 ## 第 3 步：提交
 
-顺序固定：**笔记 → 下一步 → 收益页 → 先切授权卡 → 再滚协议（容器内 16–28 次）→ 验证码 → 授权**。
+顺序固定：**笔记 → 下一步 →（收益页，可能存在也可能不存在）→ 先切授权卡 → 再滚协议（容器内 16–28 次）→ 验证码 → 授权**。
 
-判据只有 checkbox 的 `disabled`。验证码与签约授权默认交给账号本人。
+- 收益页的判据是 URL 里出现 `authorization`；没出现就直接是下一步，不要去找不存在的页面。
+- 判据不只 `disabled`：卡片要回读 `input.checked`，协议容器要 `scrollTop + clientHeight >= scrollHeight - 5` **且** `disabled === false` 双条都满足；点了没勾上就再点一次并回读，别假设生效。
+- 验证码与签约授权默认交给账号本人。
+- 提交成功后作品管理在 `/musician/artist/manage/album/nalbum/work/index`（`auditStatus=AUDITTING`）；`/manage/works` 会 302 回首页，那不是「作品没了」。
 
 ## 第 4 步：交代
 

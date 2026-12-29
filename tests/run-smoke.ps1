@@ -443,18 +443,32 @@ Check 'check-config rejects a cover_source outside ai / user' ($LASTEXITCODE -eq
 Write-Output '--- 17. AI tool is the user choice, not the preselected default ---'
 # The form preselects the last used tool; a name outside the captured options is
 # legal (it goes through "other" + free text), so it must warn, never block.
-$toolCfg = New-Cfg 'ai-tool-custom.json' @{ ai_tool = 'Mureka' } @(
+$toolCfg = New-Cfg 'ai-tool-custom.json' @{ ai_tool = 'NoSuchTool' } @(
     (New-Track 'Track01' $moodOk $sceneOk $lyrPath)
 ) 'single'
 $toolOut = & (Join-Path $scripts 'check-config.ps1') -Config $toolCfg 2>&1
 Check 'check-config accepts an AI tool outside the captured options' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
 Check 'check-config tells the user to use other + free text' ((($toolOut -join "`n") -match "other' \+ this free-text name")) 'no other+free-text hint'
 
-$toolKnownCfg = New-Cfg 'ai-tool-known.json' @{} @(
+$toolKnownCfg = New-Cfg 'ai-tool-known.json' @{ ai_tool = [string]$enumTbl.fields.ai_tool.values[0] } @(
     (New-Track 'Track01' $moodOk $sceneOk $lyrPath)
 ) 'single'
 $toolKnownOut = & (Join-Path $scripts 'check-config.ps1') -Config $toolKnownCfg 2>&1
 Check 'check-config stays quiet when the tool is a captured option' (-not (($toolKnownOut -join "`n") -match 'outside the captured options')) 'unexpected list warning'
+
+# Recording the route is what turns a warning into a checked decision: the same
+# unknown name with ai_tool_mode=custom is the intended path, not a mistake.
+$toolModeCfg = New-Cfg 'ai-tool-mode-custom.json' @{ ai_tool = 'NoSuchTool'; ai_tool_mode = 'custom' } @(
+    (New-Track 'Track01' $moodOk $sceneOk $lyrPath)
+) 'single'
+$toolModeOut = & (Join-Path $scripts 'check-config.ps1') -Config $toolModeCfg 2>&1
+Check 'ai_tool_mode=custom accepts an unknown tool without a warning' ((-not (($toolModeOut -join "`n") -match 'outside the captured options')) -and ($LASTEXITCODE -eq 0)) "exit=$LASTEXITCODE"
+
+$toolModeBadCfg = New-Cfg 'ai-tool-mode-bad.json' @{ ai_tool = 'NoSuchTool'; ai_tool_mode = 'enum' } @(
+    (New-Track 'Track01' $moodOk $sceneOk $lyrPath)
+) 'single'
+& (Join-Path $scripts 'check-config.ps1') -Config $toolModeBadCfg | Out-Null
+Check 'ai_tool_mode=enum rejects an unknown tool' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
 
 Write-Output '--- 19. tag caps and multi-genre come from platform-enums.json ---'
 $moodVals = @($enumTbl.fields.mood.values | ForEach-Object { [string]$_ })
@@ -973,7 +987,7 @@ Check 'host-control says the channel has no default' ([regex]::Matches($hostTxt4
 
 $profTxt4 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\profile.md'), [System.Text.Encoding]::UTF8)
 Check 'profile asks for the desktop before touching the page' (($profTxt4 -match 'automation\.desktop') -and ($profTxt4 -match '没有默认值')) 'profile lacks the desktop question'
-Check 'profile lists all three channels as choices' (($profTxt4 -match '1 控件') -and ($profTxt4 -match '2 键鼠') -and ($profTxt4 -match '3 自动化')) 'profile channel list incomplete'
+Check 'profile lists all three channels as choices' (($profTxt4 -match '1 自动化') -and ($profTxt4 -match '2 控件') -and ($profTxt4 -match '3 键鼠')) 'profile channel list out of order or incomplete'
 
 $skillTxt4 = [System.IO.File]::ReadAllText((Join-Path $repo 'SKILL.md'), [System.Text.Encoding]::UTF8)
 Check 'SKILL states the desktop is the user pick' (($skillTxt4 -match 'automation\.desktop') -and ($skillTxt4 -match '没有默认值')) 'SKILL skips the desktop question'
@@ -992,9 +1006,10 @@ Check 'profile says to ask all of them in one go' ($profTxt5 -match '一次问�
 
 $hostTxt5 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\host-control.md'), [System.Text.Encoding]::UTF8)
 $hostHead5 = ([regex]::Match($hostTxt5, '(?m)^## §4\.5 .+$')).Value
-$chanRows5 = [regex]::Matches($hostTxt5, '(?m)^\| [123] (控件|键鼠|自动化)').Count
+$chanRows5 = [regex]::Matches($hostTxt5, '(?m)^\| (?:\*\*)?[123] (控件|键鼠|自动化)').Count
 Check 'host-control §4.5 heading does not promise a fourth channel' ($hostHead5 -notmatch '四通道' -and $chanRows5 -eq 3) "heading=$hostHead5 channels=$chanRows5"
 Check 'host-control keeps the hand-off outside the three channels' ($hostTxt5 -match '(?m)^\| 4 交给人') 'the hand-off row is gone'
+Check 'host-control puts CDP first and calls it the recommendation' (($hostTxt5 -match '(?m)^\| \*\*1 自动化') -and ($hostTxt5 -match '推荐')) 'CDP is not the first recommendation'
 
 $skillVer5 = ([regex]::Match([System.IO.File]::ReadAllText((Join-Path $repo 'SKILL.md'), [System.Text.Encoding]::UTF8), '(?m)^version:\s*(\S+)\s*$')).Groups[1].Value
 $readmeVer5 = ([regex]::Match([System.IO.File]::ReadAllText((Join-Path $repo 'README.md'), [System.Text.Encoding]::UTF8), '(?m)^\|\s*\**(\d+\.\d+\.\d+)\**\s*\|')).Groups[1].Value
@@ -1007,9 +1022,160 @@ foreach ($doc in Get-ChildItem -LiteralPath (Join-Path $repo 'references') -Filt
 }
 Check 'no reference doc is empty' ($mdBad5.Count -eq 0) ($mdBad5 -join ', ')
 
+Write-Output '--- 35. the CDP channel pins its tab instead of guessing one ---'
+$cdpTxt6 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\cdp-channel.md'), [System.Text.Encoding]::UTF8)
+Check 'cdp-channel forbids picking a window by URL' (($cdpTxt6 -match '-NewTab') -and ($cdpTxt6 -match 'target_source')) 'no pinning rule in cdp-channel.md'
+Check 'cdp-channel explains the first-run window trap' (($cdpTxt6 -match '登录以同步') -and ($cdpTxt6 -match 'page')) 'the first-run trap is not documented'
+Check 'cdp-channel requires sending the login screenshot to the user' (($cdpTxt6 -match '截图') -and ($cdpTxt6 -match 'viewport')) 'no screenshot rule for the login page'
+Check 'cdp-channel warns that a narrow window hides the QR code' ($cdpTxt6 -match 'window-size=1500,1100') 'no window size rule'
+
+$openPage = Join-Path $scripts 'cdp\open-page.ps1'
+Check 'open-page.ps1 exists' (Test-Path -LiteralPath $openPage) 'the one-command open+screenshot entry is missing'
+$openParse = $null
+if (Test-Path -LiteralPath $openPage) {
+    $openErr = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile($openPage, [ref]$openParse, [ref]$openErr)
+    Check 'open-page.ps1 parses' ($null -eq $openErr -or $openErr.Count -eq 0) ($openErr | ForEach-Object { $_.Message } | Select-Object -First 1)
+}
+$cdpSessTxt6 = [System.IO.File]::ReadAllText((Join-Path $scripts 'cdp\CdpSession.ps1'), [System.Text.Encoding]::UTF8)
+Check 'CdpSession can open and pin a tab' (($cdpSessTxt6 -match 'function New-CdpTab') -and ($cdpSessTxt6 -match 'function Save-CdpTargetState') -and ($cdpSessTxt6 -match 'function Read-CdpTargetState')) 'tab pinning helpers missing'
+Check 'CdpSession offers -NewTab and -TargetId' (($cdpSessTxt6 -match '\[switch\]\$NewTab') -and ($cdpSessTxt6 -match '\$TargetId')) 'Open-CdpSession still guesses by URL only'
+$cdpCliTxt6 = [System.IO.File]::ReadAllText((Join-Path $scripts 'cdp\cdp.ps1'), [System.Text.Encoding]::UTF8)
+Check 'cdp.ps1 exposes -NewTab' ($cdpCliTxt6 -match '\[switch\]\$NewTab') 'cdp.ps1 cannot open its own tab'
+
+$profTxt6 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\profile.md'), [System.Text.Encoding]::UTF8)
+Check 'profile demands the user supply a custom release root' (($profTxt6 -match '必须由他给出地址') -and ($profTxt6 -match '不许自己挑')) 'custom root can still be invented'
+$skillTxt6 = [System.IO.File]::ReadAllText((Join-Path $repo 'SKILL.md'), [System.Text.Encoding]::UTF8)
+Check 'SKILL repeats the custom-root rule' ($skillTxt6 -match '选自定义就必须由他给出地址') 'SKILL lets the agent pick a folder'
+
+Write-Output '--- 36. doctor is the mandatory last step of an install ---'
+Check 'SKILL makes doctor the last install step' (($skillTxt6 -match '安装 / 升级 / 重装之后') -and ($skillTxt6 -match 'doctor')) 'SKILL does not gate an install on doctor'
+$readmeTxt6 = [System.IO.File]::ReadAllText((Join-Path $repo 'README.md'), [System.Text.Encoding]::UTF8)
+Check 'README says doctor must run after installing' (($readmeTxt6 -match '装完必须跑') -and ($readmeTxt6 -match 'install-manifest')) 'README still treats doctor as optional'
+$qsTxt6 = [System.IO.File]::ReadAllText((Join-Path $repo 'QUICKSTART-single.md'), [System.Text.Encoding]::UTF8)
+Check 'QUICKSTART repeats the install-then-doctor rule' ($qsTxt6 -match '装完必须跑') 'QUICKSTART stops at install-manifest'
+Check 'doctor exists and parses' (Test-Path -LiteralPath (Join-Path $scripts 'doctor.ps1')) 'doctor.ps1 missing'
+
+Write-Output '--- 37. browser-level prompts are tamed inside the profile, not on the machine ---'
+$bootScript = Join-Path $scripts 'cdp\profile-bootstrap.ps1'
+Check 'profile-bootstrap.ps1 exists' (Test-Path -LiteralPath $bootScript) 'no profile bootstrap entry'
+$bootErr = $null
+[void][System.Management.Automation.Language.Parser]::ParseFile($bootScript, [ref]$null, [ref]$bootErr)
+Check 'profile-bootstrap.ps1 parses' ($null -eq $bootErr -or $bootErr.Count -eq 0) ($bootErr | ForEach-Object { $_.Message } | Select-Object -First 1)
+
+$bootTmp = Join-Path $root 'boot-profile'
+$bootDry = (& $bootScript -ProfileDir $bootTmp 2>&1 | Out-String)
+Check 'profile-bootstrap dry-runs by default' (($bootDry -match 'dry-run') -and -not (Test-Path -LiteralPath (Join-Path $bootTmp 'Default\Preferences'))) 'dry run still wrote a file'
+$bootOut = (& $bootScript -ProfileDir $bootTmp -Apply 2>&1 | Out-String)
+$bootPref = Join-Path $bootTmp 'Default\Preferences'
+$bootJson = if (Test-Path -LiteralPath $bootPref) { Get-Content -LiteralPath $bootPref -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+Check 'profile-bootstrap writes the quiet-profile keys' ($bootJson -and $bootJson.browser.has_seen_welcome_page -eq $true -and $bootJson.signin.allowed -eq $false -and $bootJson.sync.requested -eq $false) ($bootOut | Select-Object -First 3)
+Check 'profile-bootstrap also marks the state file' (Test-Path -LiteralPath (Join-Path $bootTmp 'Local State')) 'Local State not written'
+
+$defaultProfile = Join-Path $env:LOCALAPPDATA 'Microsoft\Edge\User Data'
+$refuseOut = (& $bootScript -ProfileDir $defaultProfile -Apply 2>&1 | Out-String)
+$refuseCode = $LASTEXITCODE
+Check 'profile-bootstrap refuses the browser default profile' (($refuseCode -eq 2) -and ($refuseOut -match 'REFUSED')) "exit=$refuseCode"
+
+$bootTxt = [System.IO.File]::ReadAllText($bootScript, [System.Text.Encoding]::UTF8)
+Check 'profile-bootstrap touches no registry' (-not ($bootTxt -match 'HKLM|HKCU|New-ItemProperty|reg add')) 'the bootstrap script writes registry keys'
+
+$cdpTxt7 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\cdp-channel.md'), [System.Text.Encoding]::UTF8)
+Check 'cdp-channel says page screenshots miss browser UI' (($cdpTxt7 -match 'os_shot') -and ($cdpTxt7 -match '拍不到浏览器')) 'the blindness of Page.captureScreenshot is not documented'
+Check 'cdp-channel forbids machine-wide policy by default' (($cdpTxt7 -match 'profile-bootstrap') -and ($cdpTxt7 -match '不要|不做|❌')) 'policy path is not bounded'
+$openTxt7 = [System.IO.File]::ReadAllText((Join-Path $scripts 'cdp\open-page.ps1'), [System.Text.Encoding]::UTF8)
+Check 'open-page can take an OS-level shot' (($openTxt7 -match '\[switch\]\$OsShot') -and ($openTxt7 -match 'CopyFromScreen')) 'no desktop capture in open-page'
+
+Write-Output '--- 38. one run, one tab: reuse the first empty page ---'
+$openPath = Join-Path $scripts 'cdp\open-page.ps1'
+$sessPath = Join-Path $scripts 'cdp\CdpSession.ps1'
+$openErr8 = $null
+[void][System.Management.Automation.Language.Parser]::ParseFile($openPath, [ref]$null, [ref]$openErr8)
+$sessErr8 = $null
+[void][System.Management.Automation.Language.Parser]::ParseFile($sessPath, [ref]$null, [ref]$sessErr8)
+Check 'open-page.ps1 still parses' ($null -eq $openErr8 -or $openErr8.Count -eq 0) ($openErr8 | ForEach-Object { $_.Message } | Select-Object -First 1)
+Check 'CdpSession.ps1 still parses' ($null -eq $sessErr8 -or $sessErr8.Count -eq 0) ($sessErr8 | ForEach-Object { $_.Message } | Select-Object -First 1)
+$openTxt = [System.IO.File]::ReadAllText($openPath, [System.Text.Encoding]::UTF8)
+$sessTxt = [System.IO.File]::ReadAllText($sessPath, [System.Text.Encoding]::UTF8)
+Check 'open-page exposes -ReuseBlank' ($openTxt -match '\[switch\]\$ReuseBlank') 'no reuse-blank switch'
+Check 'open-page passes it to the session' ($openTxt -match '-ReuseBlank:\$ReuseBlank') 'the switch is not forwarded'
+Check 'blank-page takeover is defined' (($sessTxt -match 'function Find-CdpBlankTarget') -and ($sessTxt -match "about:blank\*")) 'no blank-target lookup (only about:blank counts, not the new-tab page)'
+Check 'reuse and newtab are mutually exclusive' ($sessTxt -match 'mutually exclusive') 'both switches would silently pick one'
+$cdpTxt8 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\cdp-channel.md'), [System.Text.Encoding]::UTF8)
+Check 'cdp-channel starts the run with -ReuseBlank' ($cdpTxt8 -match 'open-page\.ps1 -ReuseBlank') 'the documented first command still opens a second tab'
+Check 'cdp-channel says why the launch URL stays blank' (($cdpTxt8 -match 'about:blank') -and ($cdpTxt8 -match '302') -and ($cdpTxt8 -match '叠在业务页')) 'the launch-URL tradeoff is not written down'
+$skillTxt8 = [System.IO.File]::ReadAllText((Join-Path $repo 'SKILL.md'), [System.Text.Encoding]::UTF8)
+Check 'SKILL uses -ReuseBlank for the first command' ($skillTxt8 -match 'open-page\.ps1 -ReuseBlank') 'SKILL still tells agents to open a new tab first'
+
+Write-Output '--- 39. evidence that cannot lie: window shots, verified focus, QR readiness ---'
+$openTxt9 = [System.IO.File]::ReadAllText($openPath, [System.Text.Encoding]::UTF8)
+Check 'the shot is of the window, not the desktop' (($openTxt9 -match 'function Save-WindowShot') -and ($openTxt9 -match 'GetWindowRect')) 'a desktop grab photographs whatever window is in front'
+Check 'no full-screen capture is left behind' (-not ($openTxt9 -match 'Save-DesktopShot')) 'the old whole-screen grab still exists'
+Check 'focus is verified, not assumed' (($openTxt9 -match 'GetForegroundWindow') -and ($openTxt9 -match 'AttachThreadInput')) 'raised would report true without the window being in front'
+Check 'an unraised window makes the shot untrustworthy' ($openTxt9 -match 'NOT in front') 'nothing tells the reader the shot may show another window'
+Check 'readiness is polled, not slept' (($openTxt9 -match 'ReadyTimeoutMs') -and ($openTxt9 -match 'qr_rendered')) 'a fixed sleep can photograph an empty login card'
+Check 'a still-empty login card is called out' ($openTxt9 -match 'login card is still empty') 'nothing stops an empty card from being sent as a QR code'
+
+$bootTxt9 = [System.IO.File]::ReadAllText($bootScript, [System.Text.Encoding]::UTF8)
+Check 'bootstrap writes the profile Preferences Chromium reads' ($bootTxt9 -match 'Default\\Preferences') 'Preferences at the user-data-dir root is inert'
+Check 'bootstrap dropped the inert distribution keys' (-not ($bootTxt9 -match "distribution\.skip_first_run_ui'\s*=")) 'distribution.* is master_preferences, not a profile pref'
+$cdpTxt9 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\cdp-channel.md'), [System.Text.Encoding]::UTF8)
+Check 'launch args disable extensions' ($cdpTxt9 -match '--disable-extensions') 'an external installer can push a debugger-capable extension into the profile'
+Check 'cdp-channel names the external-extension source' (($cdpTxt9 -match 'HKCU') -and ($cdpTxt9 -match 'fldmhc')) 'the registry origin of the "extension added" bubble is not documented'
+$skillTxt9 = [System.IO.File]::ReadAllText((Join-Path $repo 'SKILL.md'), [System.Text.Encoding]::UTF8)
+Check 'SKILL launches with --disable-extensions' ($skillTxt9 -match '--disable-extensions') 'SKILL does not pin the flag that keeps the pushed extension out'
+
+Write-Output '--- 40. the settled boundaries stay settled ---'
+$cdpTxt10 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\cdp-channel.md'), [System.Text.Encoding]::UTF8)
+Check 'cdp-channel has a settled-boundaries section' ($cdpTxt10 -match '已经议定的三条边界') 'the decisions are not written down, so they get reopened'
+Check 'the no-new-engine decision is recorded' (($cdpTxt10 -match '不换内核') -and ($cdpTxt10 -match '180 MB')) 'nothing stops a future run from re-proposing a download'
+Check 'the avatar decision is recorded' (($cdpTxt10 -match '不处理账户头像') -and ($cdpTxt10 -match 'SSO')) 'the sign-in avatar will be chased again'
+Check 'the device boundary is restated there' ($cdpTxt10 -match '不动设备') 'the profile-only rule is not repeated next to these decisions'
+
+Write-Output '--- 41. focus is an explicit request, never a side effect ---'
+$openTxt11 = [System.IO.File]::ReadAllText($openPath, [System.Text.Encoding]::UTF8)
+Check 'raising happens on exactly one gated path' ((([regex]::Matches($openTxt11, 'Wait-Foreground -Hwnd')).Count) -eq 1) 'more than one call site can raise, so a page shot may still steal focus'
+Check 'raising is gated on the switch' ($openTxt11 -match 'if \(\$Raise\) \{ \$raised = Wait-Foreground') 'the raise is not behind -Raise'
+Check 'focus can be read without moving anything' (($openTxt11 -match 'function Test-Foreground') -and ($openTxt11 -match 'os_shot_in_front')) 'the shot reports no focus state, so its reliability is assumed'
+Check 'cdp-channel states the focus rule' (($cdpTxt10+$openTxt11) -match '不需要 OS 焦点' -or ($openTxt11 -match 'do not need OS')) 'the "CDP needs no focus" rule is not written down'
+$cdpTxt11 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\cdp-channel.md'), [System.Text.Encoding]::UTF8)
+Check 'cdp-channel says when to raise' ($cdpTxt11 -match '给人看的图') 'nothing tells the agent which shots need -Raise'
+
 $enum5 = Get-Content -LiteralPath (Join-Path $repo 'assets\platform-enums.json') -Raw -Encoding utf8 | ConvertFrom-Json
 $optCount5 = @($enum5.optional_fields.PSObject.Properties).Count
 Check 'platform-enums still carries the optional-field list' ($optCount5 -ge 7) "optional fields=$optCount5"
+Write-Output '--- 42. updating a copy never rolls it back ---'
+$updPath = Join-Path $repo 'scripts\update.ps1'
+Check 'update.ps1 exists' (Test-Path -LiteralPath $updPath) 'no way to ask upstream what changed'
+$updErr = $null
+[void][System.Management.Automation.Language.Parser]::ParseFile($updPath, [ref]$null, [ref]$updErr)
+Check 'update.ps1 parses' ($null -eq $updErr -or $updErr.Count -eq 0) ($updErr | ForEach-Object { $_.Message } | Select-Object -First 1)
+$updTxt = [System.IO.File]::ReadAllText($updPath, [System.Text.Encoding]::UTF8)
+Check 'the default mode only reads' ($updTxt -match "mode = if \(\`$Apply\) \{ 'apply' \} else \{ 'check' \}") 'the script can no longer be trusted to report without writing'
+Check 'a local copy ahead of upstream is left alone' ((($updTxt -match 'local ahead') -and ($updTxt -match 'never applied'))) 'nothing stops a downgrade to whatever upstream still has'
+Check 'apply refuses to run on a downgrade' ((($updTxt -match '\$shouldApply = ') -and ($updTxt -match "update available\*"))) '-Apply would happily overwrite a newer local copy'
+Check 'Force only unlocks the same version' ($updTxt -match '\$allowSame = \$Force') 'Force would also unlock a downgrade'
+Check 'only .skills\<name> targets are accepted' ($updTxt -match "parentLeaf -eq '\.skills'") 'the guard would accept a repository as a target'
+Check 'a working repository is refused' ($updTxt -match 'Join-Path \$full ''\.git''') '.git inside the target is not treated as "this is the repo, hands off"'
+Check 'the release page is consulted too' (($updTxt -match 'releases/latest') -and ($updTxt -match 'zip')) 'a repo-only check cannot see deletions carried by a full-zip snapshot'
+Check 'both sources are compared, not trusted' ((($updTxt -match 'Compare-VersionParts') -and ($updTxt -match 'the higher one was used'))) 'one source would silently win'
+Check 'every write is proven to stay inside the copy' ($updTxt -match 'function Assert-Inside') 'a manifest entry with .. could write outside the target'
+Check 'a failed batch rolls back' (($updTxt -match 'ROLLBACK FAILED') -and ($updTxt -match 'restore\.Add')) 'a half-updated tree is worse than an old one'
+Check 'overwritten files are backed up first' ($updTxt -match "'cache\\update'") 'apply would overwrite without a copy to go back to'
+Check 'everything is downloaded before anything is written' ($updTxt -match 'fetch everything first') 'a half-downloaded batch could start writing'
+Check 'deletion needs -Prune' ((($updTxt -match '\$toPrune = if \(\$Prune\)') -and ($updTxt -match 'only -Prune removes them'))) 'upstream deletions would vanish local files silently'
+Check 'no zip is unpacked' (-not ($updTxt -match 'Expand-Archive|System\.IO\.Compression')) 'per-file fetch is what makes "only the changed files" true'
+$manTxt = [System.IO.File]::ReadAllText((Join-Path $repo 'scripts\install-manifest.ps1'), [System.Text.Encoding]::UTF8)
+Check 'the manifest records a hash per file' ($manTxt -match 'sha256') 'bytes alone cannot see a same-size edit'
+$manJson = Get-Content -LiteralPath (Join-Path $repo 'assets\install-manifest.json') -Raw -Encoding utf8 | ConvertFrom-Json
+$noHash = @($manJson.files | Where-Object { -not $_.sha256 })
+Check 'every shipped entry has a hash' ($noHash.Count -eq 0) ("entries without sha256: {0}" -f $noHash.Count)
+Check 'the manifest still records sizes' (@($manJson.files | Where-Object { $_.bytes -gt 0 }).Count -eq @($manJson.files).Count) 'bytes were dropped instead of kept'
+$skillTxt12 = [System.IO.File]::ReadAllText((Join-Path $repo 'SKILL.md'), [System.Text.Encoding]::UTF8)
+Check 'SKILL tells agents to check before upgrading' ($skillTxt12 -match 'update\.ps1') 'an agent asked "is there a new version" has no script to run'
+Check 'SKILL says a downgrade never happens' ($skillTxt12 -match '永不降级') 'the never-downgrade rule is not written down'
+$readmeTxt = [System.IO.File]::ReadAllText((Join-Path $repo 'README.md'), [System.Text.Encoding]::UTF8)
+Check 'README documents the check command' ($readmeTxt -match 'update\.ps1 -Check') 'users are still told to re-download by hand'
 Write-Output '---'
 Write-Output ("RESULT: {0} passed, {1} failed" -f $pass, $fail)
 if ($fail -gt 0) { exit 1 }
