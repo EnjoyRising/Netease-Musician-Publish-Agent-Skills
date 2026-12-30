@@ -147,8 +147,25 @@ function Open-CdpSession {
             $source = 'reuseblank'
             $null = Save-CdpTargetState -StateFile $StateFile -Target $target -Source $source -Port $Port
         } else {
-            $note = 'no about:blank page to reuse (closed, or already navigated): opened a fresh tab instead'
-            $NewTab = $true
+            # No placeholder page to take over. Before opening a fresh tab, keep the tab
+            # this run already owns: opening one would silently change the pinned id, and
+            # a half-filled form left in the old tab is the most expensive thing to lose
+            # (an upload draft only exists in its page session). "Reuse blank" means
+            # "do not add a tab", not "always start a new one when the old one is dirty".
+            $rec = Read-CdpTargetState -StateFile $StateFile
+            if ($rec -and $rec.pinned -and [int]$rec.port -eq $Port) {
+                $alive = Get-CdpTargets -Port $Port | Where-Object { $_.id -eq $rec.id } | Select-Object -First 1
+                if ($alive) {
+                    $target = $alive
+                    $source = 'pinned'
+                    $note = 'no about:blank page to reuse: kept the already pinned tab instead of opening a new one'
+                    $null = Save-CdpTargetState -StateFile $StateFile -Target $target -Source $source -Port $Port
+                }
+            }
+            if (-not $target) {
+                $note = 'no about:blank page to reuse (closed, or already navigated): opened a fresh tab instead'
+                $NewTab = $true
+            }
         }
     }
 
@@ -280,6 +297,40 @@ function Save-CdpScreenshot {
     if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
     [System.IO.File]::WriteAllBytes($Path, [Convert]::FromBase64String($res.data))
     return $Path
+}
+
+function Invoke-CdpEvalRetry {
+    <#
+        Evaluate, but survive the one failure that is not a bug: a redirect.
+
+        While a page is navigating, the renderer tears down the execution context and
+        Runtime.evaluate answers "Inspected target navigated or closed" / "Cannot find
+        context". The tab is fine, the expression is fine, the moment is wrong. Treating
+        that as a hard error sends the caller off to re-open tabs and re-pin ids for no
+        reason -- so retry a few times, briefly, and only then give up.
+
+        Genuine errors (a bad selector, a JS exception) are NOT retried: they are thrown
+        on the first attempt so a real bug stays visible.
+    #>
+    param(
+        $Session,
+        [string]$Expression,
+        [string]$File,
+        [switch]$Await,
+        [int]$Attempts = 4,
+        [int]$DelayMs = 400
+    )
+    $transient = '(?i)Inspected target navigated or closed|Cannot find context|Execution context was destroyed|Target closed'
+    for ($i = 1; $i -le $Attempts; $i++) {
+        try {
+            return (Invoke-CdpEval -Session $Session -Expression $Expression -File $File -Await:$Await)
+        }
+        catch {
+            $msg = $_.Exception.Message
+            if ($msg -notmatch $transient -or $i -eq $Attempts) { throw }
+            Start-Sleep -Milliseconds $DelayMs
+        }
+    }
 }
 
 function Close-CdpSession {

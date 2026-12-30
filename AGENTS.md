@@ -18,14 +18,14 @@
 ## 顺序
 
 1. 读 `SKILL.md`，按分流表确定这次是哪种形状。
-2. **先确认这份副本是完整的**：`pwsh ./scripts/install-manifest.ps1`，`missing: 0` 才往下（半解压的目录看着像装好了）。
+2. **先确认这份副本是完整的**：`pwsh ./scripts/install-manifest.ps1`，`missing: 0` 才往下（半解压的目录看着像装好了）；装完再跑 `scripts/doctor.ps1`，它退非 0 就是没装好。**两个都过才算"装好了"**，光文件齐不算。
 3. 采集口径 → `release.config.json` → **跑 `scripts/check-config.ps1`，退 2 不许往下**。
 4. 填表前过 `references/host-control.md` 三项自检并让用户选桌面；缺能力就转交接，不要硬填。
 5. 缺依赖先问再装（`SKILL.md` §10），不许静默安装、不许把语法检查说成功能验证。
 6. 生产 / 转码或原生 wav 拷贝（听校默认跳过，用户要才做）→ 填表 → QC 清单 A 段 → 提交 → QC 清单 B 段 → 打包归档（默认 zip）。
 7. 交付按 `references/qc-checklist.md` B 段逐项交代，少一项都不算交付完整。
 
-## 五条底线
+## 六条底线
 
 - **占位符**：`<LIB_ROOT>` `<RELEASE>` `<TITLE>` `<ARTIST>` `<ALBUM_ID>` 开工前换成真值；「待登录确认」「待定」「TODO」这类备忘同样过不了 `check-config`。
 - **不硬编码口径**：曲风 / 语种 / 授权 / AI 工具来自用户，不来自仓库；**封面来源（AI 生成 / 用户自有）同样由用户选**，落 `release.cover_source`。**页面预选值不算用户口径**（AI 工具首项是「上次用过的」，要回头确认一句）。

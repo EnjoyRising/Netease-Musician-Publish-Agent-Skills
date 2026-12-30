@@ -302,6 +302,14 @@ if (-not $cfg.defaults) {
             }
             continue
         }
+        # ai_work is a rights decision, not a wording choice like version/album_type.
+        # The form pre-ticks 否, so "blank: keep what the form pre-filled" would submit a
+        # non-AI declaration that nobody made -- and that same tick decides which
+        # agreement gets signed by whom. Silence is not an answer here.
+        if ($k -eq 'ai_work' -and $mode -eq 'blank') {
+            Add-Row 'fill.ai_work' 'ERROR' 'not a wording choice: blank would inherit the pre-ticked 否 and declare the work non-AI with nobody deciding it. Answer it (fill.ai_work.mode=custom with value 是/否, or defaults.ai_work)'
+            continue
+        }
         switch ($mode) {
             'blank'  { Add-Row ("fill.$k") 'OK' 'blank: keep what the form pre-filled' }
             'ai'     { Add-Row ("fill.$k") 'OK' 'ai: the agent drafts a value and restates it before submit' }

@@ -152,7 +152,7 @@
         "exclusive": "独家授权3年",
         "nonexclusive": "非独家歌曲授权"
       },
-      "note": "实测 2026-12-30：卡面随「是否 AI 作品」变化，values 是非AI 那套、values_ai 是 AI 那套。非AI（页首写「针对原创非AI歌曲」）3 张卡：独家授权3年 / 非独家歌曲授权 / 独家音乐人，默认选第一张；AI（写「针对AI歌曲」）只有 2 张卡：独家3年+非独家永久授权 / 非独家永久授权，默认第一张，且必须签《AI歌曲签约协议》才给「提交」。老口径「非独家永久授权」在非AI 页上不存在，是别名"
+      "note": "实测 2026-12-30：卡面随「是否 AI 作品」变化，values 是非AI 那套、values_ai 是 AI 那套。非AI（页首写「针对原创非AI歌曲」）3 张卡：独家授权3年 / 非独家歌曲授权 / 独家音乐人，默认选第一张；AI（写「针对AI歌曲」）只有 2 张卡：独家3年+非独家永久授权 / 非独家永久授权，默认第一张，且必须签《AI歌曲签约协议》才给「提交」。老口径「非独家永久授权」在非AI 页上不存在，是别名。2026-12-30 复核（直接读平台 Authorization.7f159e31…js，不靠截图）：授权区不是「三张卡/两张卡切换」，而是四个按歌曲类型条件渲染的块——「针对原创非AI歌曲」(authTypeValue)、「针对AI歌曲」(aiAuthTypeValue)、「针对AI活动重制歌曲」(aiCoverActivityAuthTypeValue)、「针对AI素材重制歌曲」(aiCoverMaterialAuthTypeValue)；chunk 里共 8 个卡名，本表 values/values_ai 取的是前两块，另有一对 Beat 卡（Beat独家授权3年 / Beat非独家授权3年）属 Beat 上传，本流程不涉及"
     },
     "ai_tool": {
       "label": "AI 工具",

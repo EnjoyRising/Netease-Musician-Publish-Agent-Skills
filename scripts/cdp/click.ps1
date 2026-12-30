@@ -43,6 +43,17 @@
 .NOTES
     Output carries mode / point / anchor_rect / viewport so a later failure can be
     replayed from the log instead of from memory.
+
+    -Index counts VISIBLE matches, not DOM order. A page that keeps hidden copies
+    (mobile mirror, collapsed panels) numbers them differently, and picking by DOM
+    order clicked a different field than the one that was read. The output now reports
+    hits (matches considered) and visible (how many of them are on screen), so
+    "it clicked the wrong thing" can be checked instead of argued about.
+
+    Text match is not leaf-only any more: an option row usually wraps its label in a
+    <p> or <span>, and an antd layer can render rows with offsetParent null while they
+    are plainly on screen. The search prefers the innermost element whose text equals
+    the target, then visible ones, and only then falls back to "contains".
 #>
 [CmdletBinding()]
 param(
@@ -101,22 +112,48 @@ $finder = @'
 
   if (SEL || TXT) {
     if (!root) return { error: 'scope not found: ' + SCOPE };
-    let el = null, hits = null;
+    let el = null, hits = null, visible = null;
     if (SEL) {
       el = document.querySelector(SEL);
       if (!el) return { error: 'selector not found: ' + SEL };
+      // -Index counts VISIBLE matches only, which is not the same as the DOM order
+      // when the page keeps hidden copies around. Reporting both numbers turns
+      // "it clicked the wrong field" into a comparison instead of a mystery.
+      const all = [...document.querySelectorAll(SEL)];
+      if (IDX > 0) {
+        const vis = all.filter(e => e.offsetParent !== null);
+        if (vis.length > IDX) el = vis[IDX];
+        hits = vis.length;
+      } else { hits = all.length; }
+      visible = all.filter(e => e.offsetParent !== null).length;
     } else {
-      const leaves = [...root.querySelectorAll('*')].filter(e => e.children.length === 0 && e.offsetParent !== null);
-      let found = leaves.filter(e => t(e.textContent) === TXT);
-      if (!found.length) found = leaves.filter(e => t(e.textContent).includes(TXT));
+      // Text match: a leaf-only search misses the most ordinary case there is --
+      // an absolutely-positioned list whose rows wrap their label in a <p>/<span>
+      // ("国语" inside <li><div>国语</div></li>), and rows antd renders off-screen
+      // (offsetParent null) but visible on the layer. So: any element whose own text
+      // matches, preferring the innermost one, then visible ones, then any.
+      const all = [...root.querySelectorAll('*')].filter(e => t(e.textContent).length > 0);
+      const exact = all.filter(e => t(e.textContent) === TXT);
+      const pick = (list) => {
+        const inner = list.filter(e => ![...e.children].some(c => t(c.textContent) === TXT));
+        const pool = inner.length ? inner : list;
+        const vis = pool.filter(e => e.offsetParent !== null);
+        return vis.length ? vis : pool;
+      };
+      let found = exact.length ? pick(exact) : [];
+      if (!found.length) {
+        const loose = all.filter(e => t(e.textContent).includes(TXT));
+        found = loose.length ? pick(loose) : [];
+      }
       if (!found.length) return { error: 'text not found: ' + TXT };
       el = found[Math.min(IDX, found.length - 1)];
       hits = found.length;
+      visible = found.filter(e => e.offsetParent !== null).length;
     }
     el.scrollIntoView({ block: 'center', inline: 'center' });
     const r = el.getBoundingClientRect();
     return { mode: SEL ? 'selector' : 'text', x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2),
-             hits: hits, rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)], vp: vp() };
+             hits: hits, visible: visible, rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)], vp: vp() };
   }
 
   if (ANC) {
@@ -160,6 +197,7 @@ try {
 
     $res = [ordered]@{ clicked = $true; mode = $pos.mode; x = $pos.x; y = $pos.y }
     if ($null -ne $pos.hits) { $res.hits = $pos.hits }
+    if ($null -ne $pos.visible) { $res.visible = $pos.visible }
     if ($pos.anchor) { $res.anchor = $pos.anchor; $res.point = $pos.point }
     if ($pos.rect) { $res.rect = $pos.rect }
     if ($pos.vp) { $res.viewport = ('{0}x{1}' -f $pos.vp.w, $pos.vp.h); $res.dpr = $pos.vp.dpr; $res.zoom = $pos.vp.zoom }

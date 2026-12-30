@@ -99,7 +99,7 @@
 
 - **没有默认值**：用户没答就不开工。他只是不说偏好时，可以复述几种代价再问一次，但不能替他勾一个。
 - 推荐位给第 1 条（CDP），**推荐只是排序，不是替他决定**：他说控件或键鼠就按他说的跑。
-- 选 `cdp` 时先确认调试端口真的开着；确认不了就退回第 2 条并如实说明。启动姿势与扫码截图流程见 §4.6，**第一次调用必须带 `-NewTab`**。
+- 选 `cdp` 时先确认调试端口真的开着；确认不了就退回第 2 条并如实说明。启动姿势与扫码截图流程见 §4.6，**第一次调用必须带 `-ReuseBlank`**（`-NewTab` 只在 pin 丢了时用于恢复）。
 - 走第 2 条（控件）失败时的顺序是：换控件动作 → 键盘 → 滚回视口重读 → 才向用户请示要不要升到第 3 条，**不许自己悄悄升级**。
 - 选 `pointer` 时，**每次点击后必须回读控件值或截图**才算落地——这条不是谨慎，是实测：同一个坐标文案可能对应两个控件。
 - 所有通道都走不通的（典型：canvas 裁剪窗）→ 这一步交回用户，别拿"应该点中了"糊过去。
@@ -112,7 +112,7 @@
 0b. **启动参数里带 `--disable-extensions`**：机器上别的程序（例如 Kimi 桌面端）会在 `HKCU\…\Microsoft\Edge\Extensions` 留一条外部扩展指针，于是每次启动 Edge 都往 profile 里塞一个带"访问页面调试程序后端"权限的扩展，并弹"已添加到 Microsoft Edge"。带上这个参数就不走那条安装流程（删 profile 里的扩展目录没用，下次照样装回来，实测过）。我们这套流程不需要任何扩展。
 1. **默认 profile 开不了调试端口**。新版 Edge/Chrome 在常用 profile 上不监听 `--remote-debugging-port`，必须另起 `--user-data-dir`。
 2. **换 profile 就换登录态**：App-Bound 加密让复制过来的 Cookies 直接失效，页面会停在扫码登录。**这不是登录过期，是 profile 换了**——请用户本人扫一次码，别自己试密码、别去翻 Cookies 文件。
-3. **落到扫码页就截图发人，别只喊"请扫码"**：用 `scripts/cdp/open-page.ps1 -ReuseBlank -OsShot -Raise`（启动参数里留 `about:blank` 占位，别把业务地址写进去；第一条命令用 `-ReuseBlank` 接管那一页，一次运行就只有一个标签），**看整屏图**（页面图拍不到浏览器弹窗）确认二维码没被盖住、`viewport` 够宽，再把图发到对话里请用户扫。扫完重跑一次，`login: false` 才算过。
+3. **落到扫码页就把码发人，别只喊"请扫码"**：`open-page.ps1 -ReuseBlank -Url 'https://music.163.com/musician/artist/home'` 已经把码导出到 `qr_file`（默认 `cache\shots\qr.png`，canvas 原生 228×228），**直接发这张图**，并写清「请用网易云 App 扫」。**不发窗口截图、不检查 `viewport` 够不够宽、也不需要 `-Raise`**——码是导出来的，窗口多大、有没有被挤到折叠线以下都不影响。`qr_rendered:false` 才是真没码（冷 profile 常见），等两秒重跑，别把白图发出去。扫完重跑一次，`login:false` 才算过。
 4. **一次运行的第一次调用必须带 `-ReuseBlank`（或恢复时用 `-NewTab`）**：全新 profile 首次启动会弹「登录以同步」的流程窗，它在 CDP 里也是 `page`，按网址取"第一个匹配"会连到它，之后所有命令都对着一个弹窗说话（表现：超时、截图半截、点了没反应）。标签由脚本按 id 锁定（记在 `cache\cdp\target.json`），之后每次输出 `target_source` 都应是 `pinned`。
 
 **profile 目录是凭据，不是缓存**：放 `<技能目录>\cdp-profile`（与 `cache\` 同级，但不属于 `cache\`——`cache\` 会被 `prune-workdir -IncludeCache` 整片扫掉，这个目录不会）。它已在 `install-manifest` 的排除名单里，不会让完整性核对报 `extra`；也不会进 `releases\`、不进归档。任务收尾时**问用户是否删除**，别自己顺手清；下次要用再扫码比留着更安全。

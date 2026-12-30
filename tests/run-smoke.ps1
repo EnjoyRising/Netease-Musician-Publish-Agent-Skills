@@ -1044,8 +1044,8 @@ Write-Output '--- 34. the docs tell the same story as their own headings ---'
 $profTxt5 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\profile.md'), [System.Text.Encoding]::UTF8)
 $profHead5 = ([regex]::Match($profTxt5, '(?m)^## §1 .+$')).Value
 $profRows5 = [regex]::Matches($profTxt5, '(?m)^\| \d+ \|').Count
-Check 'profile §1 heading matches the number of questions it lists' ($profHead5 -match '五' -and $profRows5 -eq 5) "heading=$profHead5 rows=$profRows5"
-Check 'profile says to ask all of them in one go' ($profTxt5 -match '一次问完五条') 'profile tells the agent to ask piecemeal'
+Check 'profile §1 heading matches the number of questions it lists' ($profHead5 -match '七' -and $profRows5 -eq 7) "heading=$profHead5 rows=$profRows5"
+Check 'profile says to ask all of them in one go' ($profTxt5 -match '一次问完七条') 'profile tells the agent to ask piecemeal'
 
 $hostTxt5 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\host-control.md'), [System.Text.Encoding]::UTF8)
 $hostHead5 = ([regex]::Match($hostTxt5, '(?m)^## §4\.5 .+$')).Value
@@ -1146,6 +1146,25 @@ Check 'type.ps1 keeps a JS setter only as fallback' (($typeTxt -match 'js-fallba
 Check 'type.ps1 refuses file/checkbox/radio inputs' (($typeTxt -match "'file'") -and ($typeTxt -match 'setfile\.ps1')) 'it would silently do nothing on the wrong control'
 Check 'type.ps1 re-reads the field and fails loudly' (($typeTxt -match 'actual') -and ($typeTxt -match 'did not land')) 'an empty field would look like success'
 Check 'type.ps1 normalises file input and reads UTF-8' (($typeTxt -match '0xFEFF') -and ($typeTxt -match 'ReadAllText')) 'BOM or CRLF would change the expected length'
+Check 'type.ps1 counts how many elements the selector matched' (($typeTxt -match '\$hitsJs') -and ($typeTxt -match 'hits_warning')) 'a selector that matches two fields types into whichever came first'
+Check 'type.ps1 checks the text landed in the target' (($typeTxt -match '\$scanFn') -and ($typeTxt -match 'in_self') -and ($typeTxt -match 'in_target')) 'a field that stayed empty reads as "no change" and only shows up at submit'
+Check 'type.ps1 names the field the text went to instead' (($typeTxt -match 'other field\(s\) now hold it') -and ($typeTxt -match 'found_in')) 'the operator is told the text vanished but not where it is'
+
+Write-Output '--- 35f. tag selects are picked by row label, in one page turn ---'
+$pickPs = Join-Path $repo 'scripts\cdp\pick-select.ps1'
+$pickJs = Join-Path $repo 'scripts\cdp\pick-select.js'
+Check 'pick-select has a script and a page-side helper' ((Test-Path -LiteralPath $pickPs) -and (Test-Path -LiteralPath $pickJs)) 'every tag field is hand-written JS again'
+$pickTxt = if (Test-Path -LiteralPath $pickPs) { [System.IO.File]::ReadAllText($pickPs, [System.Text.Encoding]::UTF8) } else { '' }
+$pickJsTxt = if (Test-Path -LiteralPath $pickJs) { [System.IO.File]::ReadAllText($pickJs, [System.Text.Encoding]::UTF8) } else { '' }
+Check 'pick-select locates the field by row label, not by build hash' (($pickTxt -match 'labelSection') -and ($pickJsTxt -match 'near\.startsWith') -and ($pickJsTxt -match 's\.startsWith\(near\)')) 'a hash rename (labelSection--DBG4G) breaks the whole form'
+Check 'pick-select does open+pick+verify in one page turn' (($pickJsTxt -match 'await sleep') -and ($pickTxt -match '-Await')) 'two calls let any click close the list in between'
+Check 'pick-select handles both option structures' (($pickJsTxt -match 'panel-item\.able') -and ($pickJsTxt -match 'ant-select-dropdown')) 'genre is a hand-drawn panel, language is an antd dropdown'
+Check 'pick-select skips values already present' (($pickJsTxt -match 'already') -and ($pickJsTxt -match 'hasValue')) 'clicking a chosen chip removes it, which reads as success'
+Check 'pick-select lists the offered labels when a value is rejected' (($pickTxt -match 'Offered:') -and ($pickJsTxt -match 'offered')) 'a closed-set mismatch otherwise looks like a broken tool'
+$cdpTxt6f = [System.IO.File]::ReadAllText((Join-Path $repo 'references\cdp-channel.md'), [System.Text.Encoding]::UTF8)
+Check 'cdp-channel documents the tag-select traps' (($cdpTxt6f -match 'pick-select\.ps1') -and ($cdpTxt6f -match '情绪标签') -and ($cdpTxt6f -match '任何一次点击都会把它关掉')) 'the four traps are not written down'
+$readmeTxt6f = [System.IO.File]::ReadAllText((Join-Path $repo 'README.md'), [System.Text.Encoding]::UTF8)
+Check 'README names pick-select in the script inventory' ($readmeTxt6f -match '`pick-select`') 'the file list predates the tool'
 $cdpTxt6c = [System.IO.File]::ReadAllText((Join-Path $repo 'references\cdp-channel.md'), [System.Text.Encoding]::UTF8)
 Check 'cdp-channel lists type.ps1 and its five traps' (($cdpTxt6c -match 'type\.ps1') -and ($cdpTxt6c -match 'React') -and ($cdpTxt6c -match '不要盲目再打一次')) 'the typing rules are not written down'
 $readmeTxt6c = [System.IO.File]::ReadAllText((Join-Path $repo 'README.md'), [System.Text.Encoding]::UTF8)
@@ -1153,6 +1172,156 @@ Check 'README names type.ps1 in the script inventory' ($readmeTxt6c -match '`typ
 Check 'README keeps an explicit unverified list' (($readmeTxt6c -match '## 未验证清单') -and ($readmeTxt6c -match 'Quill')) 'unverified claims hide inside the results'
 Check 'README avoids multi-column tables that break narrow screens' (-not ($readmeTxt6c -split "`n" | Where-Object { $_ -match '^\|\s.*\|.*\|' } | Select-Object -First 1)) 'a wide table pushes the whole page sideways on a phone'
 Check 'README states its own formatting rules' ($readmeTxt6c -match '## 维护约定') 'the layout rules are not written down, so they drift again'
+
+Write-Output '--- 35e. the login code is exported, not photographed ---'
+$openTxt7 = [System.IO.File]::ReadAllText($openPage, [System.Text.Encoding]::UTF8)
+Check 'open-page exports the QR with toDataURL' ($openTxt7 -match 'toDataURL') 'the code is still only photographed through the window, so window size decides whether it is scannable'
+Check 'open-page looks inside same-origin iframes' (($openTxt7 -match 'contentDocument') -and ($openTxt7 -match 'iframe')) 'a QR that lives in a frame would never be found'
+Check 'open-page ranks candidates by area, not by document order' (($openTxt7 -match 'area') -and ($openTxt7 -match 'cands\.sort')) 'a 34x34 icon would still win the first match'
+Check 'open-page falls back to a clipped screenshot beyond the viewport' (($openTxt7 -match 'captureBeyondViewport') -and ($openTxt7 -match "'clip'")) 'a non-canvas QR would be lost'
+Check 'open-page reports qr_file / qr_source / qr_px' (($openTxt7 -match 'qr_file') -and ($openTxt7 -match 'qr_source') -and ($openTxt7 -match 'qr_px')) 'the caller cannot tell what was saved'
+Check 'open-page no longer tells anyone to maximize the window' ($openTxt7 -notmatch 'Maximize the window, then re-run') 'the old workaround is still the advice'
+$sessionTxt = [System.IO.File]::ReadAllText((Join-Path $repo 'scripts\cdp\CdpSession.ps1'), [System.Text.Encoding]::UTF8)
+Check 'CdpSession retries a evaluate that a navigation interrupted' (($sessionTxt -match 'Invoke-CdpEvalRetry') -and ($sessionTxt -match 'Inspected target navigated or closed')) 'a redirect reads as a hard failure and the run restarts for nothing'
+Check 'cdp-channel documents exporting the code' (($cdpTxt6c -match 'qr_file') -and ($cdpTxt6c -match 'toDataURL')) 'the rule is not written down'
+Check 'SKILL sends qr_file, not a window screenshot' ($skillTxt6 -match 'qr_file') 'the entry doc still points at the old flow'
+Check 'open-page can skip the page picture' (($openTxt7 -match '\[switch\]\$NoShot') -and ($openTxt7 -match 'if \(-not \$NoShot\)')) 'a code-only run still drops an unused PNG'
+Check 'open-page rejects -NoShot together with -Shot' ($openTxt7 -match 'contradict each other') 'a contradiction would be resolved silently'
+Check 'open-page says -Shot takes a path' ($openTxt7 -match 'takes a path') 'the next person tries "-Shot" bare again'
+
+Write-Output '--- 35g. four hand-fixed CDP traps stay fixed ---'
+$clickTxt = [System.IO.File]::ReadAllText((Join-Path $repo 'scripts\cdp\click.ps1'), [System.Text.Encoding]::UTF8)
+Check 'click.ps1 does not search leaf nodes only' (($clickTxt -notmatch 'children\.length === 0') -and ($clickTxt -match 'innermost')) 'an option row wraps its label, so a leaf-only search reports "text not found"'
+Check 'click.ps1 counts -Index over visible matches' (($clickTxt -match 'counts VISIBLE') -and ($clickTxt -match '\$res\.visible')) 'DOM order and visible order differ whenever the page keeps hidden copies'
+$sessionTxtG = [System.IO.File]::ReadAllText((Join-Path $repo 'scripts\cdp\CdpSession.ps1'), [System.Text.Encoding]::UTF8)
+Check 'CdpSession -ReuseBlank keeps the pinned tab' (($sessionTxtG -match 'kept the already pinned tab') -and ($sessionTxtG -match "source = 'pinned'")) 'a fresh tab silently moves every later command off the half-filled form'
+$openTxtG = [System.IO.File]::ReadAllText($openPage, [System.Text.Encoding]::UTF8)
+Check 'open-page only scans for a code on the login route' (($openTxtG -match 'onLogin') -and ($openTxtG -match 'qrSkip')) 'a signed-in page carries a promo code and reports a false qr_rendered'
+Check 'open-page reports qr_skip' (($openTxtG -match 'qr_skip') -and ($openTxtG -match 'qr_skip\s*=')) 'the caller cannot tell "no code here" from "code missed"'
+Check 'cdp-channel documents both click fixes' (($cdpTxt6c -match 'visible') -and ($cdpTxt6c -match '叶元素')) 'the next run repeats the leaf-only search'
+Check 'cdp-channel documents the reused-pin rule' (($cdpTxt6c -match 'kept the already pinned tab') -or ($cdpTxt6c -match '不许拿新标签顶掉旧 pin')) 'a -ReuseBlank call can still steal the pin'
+Check 'cdp-channel warns that a tab id can change' (($cdpTxt6c -match '标签 id 会自己变') -and ($cdpTxt6c -match '只读回读')) 'a live pin reads as "the draft is still there"'
+Check 'cdp-channel gates the code scan on the login route' ($cdpTxt6c -match 'qr_skip') 'the false-positive rule is not written down'
+
+Write-Output '--- 35h. the numbers the docs quote are not stale ---'
+$readmeH = [System.IO.File]::ReadAllText((Join-Path $repo 'README.md'), [System.Text.Encoding]::UTF8)
+$skillH = [System.IO.File]::ReadAllText((Join-Path $repo 'SKILL.md'), [System.Text.Encoding]::UTF8)
+# The count itself changes whenever a check is added, so it cannot be a literal here --
+# that is exactly how it went stale twice. What must hold is that the two documents
+# agree with each other and that no retired number is still lying around.
+$numReadme = @([regex]::Matches($readmeH, '逻辑自测，(\d+) 项') | ForEach-Object { $_.Groups[1].Value })
+$numSkillH = @([regex]::Matches($skillH, 'run-smoke\.ps1`（(\d+) 项断言') | ForEach-Object { $_.Groups[1].Value })
+Check 'README and SKILL quote the same smoke count' (($numReadme.Count -eq 1) -and ($numSkillH.Count -eq 1) -and ($numReadme[0] -eq $numSkillH[0])) ("README says " + ($numReadme -join ',') + ", SKILL says " + ($numSkillH -join ','))
+Check 'the quoted smoke count is in the right ballpark' (($numReadme.Count -eq 1) -and ([int]$numReadme[0] -ge 400)) 'a truncated or mistyped number reads as a smaller suite'
+Check 'no doc still quotes a retired smoke count' (($readmeH -notmatch '412') -and ($skillH -notmatch '365 项')) 'a stale number makes a full green run look like a smaller one'
+$agentsH = [System.IO.File]::ReadAllText((Join-Path $repo 'AGENTS.md'), [System.Text.Encoding]::UTF8)
+$bottomH = ($agentsH -split '## 六条底线')[-1]
+$bulletsH = @($bottomH -split "`n" | Where-Object { $_ -match '^- ' }).Count
+Check 'AGENTS.md counts its own bottom lines right' (($agentsH -match '## 六条底线') -and ($bulletsH -eq 6)) ("the heading says one number and the list has " + $bulletsH)
+Check 'AGENTS.md sends a fresh copy through doctor too' (($agentsH -match 'install-manifest') -and ($agentsH -match 'doctor')) 'a copy that passes the file check is announced as installed'
+$agentsH = [System.IO.File]::ReadAllText((Join-Path $repo 'AGENTS.md'), [System.Text.Encoding]::UTF8)
+$bottomH = ($agentsH -split '## 六条底线')[-1]
+$bulletsH = @($bottomH -split "`n" | Where-Object { $_ -match '^- ' }).Count
+Check 'AGENTS.md counts its own bottom lines right' (($agentsH -match '## 六条底线') -and ($bulletsH -eq 6)) ("the heading says one number and the list has " + $bulletsH)
+Check 'AGENTS.md sends a fresh copy through doctor too' (($agentsH -match 'install-manifest') -and ($agentsH -match 'doctor')) 'a copy that passes the file check is announced as installed'
+
+Write-Output '--- 35i. opening a page and taking evidence are separate jobs ---'
+$openTxtI = [System.IO.File]::ReadAllText($openPage, [System.Text.Encoding]::UTF8)
+$urlParamLine = @($openTxtI -split "`n" | Where-Object { $_ -match '^\s*\[string\]\$Url' }) | Select-Object -First 1
+Check 'open-page has no default destination' (($urlParamLine) -and ($urlParamLine -notmatch 'http')) 'the console home was the default, so every call reloaded the pinned tab'
+Check 'open-page reports whether it moved the page' ($openTxtI -match 'navigated\s+=\s+\$navigated') 'a caller cannot tell "looked" from "reloaded"'
+Check 'open-page refuses to navigate over a draft' (($openTxtI -match 'refusing to navigate away') -and ($openTxtI -match 'uploadentry') -and ($openTxtI -match '\[switch\]\$Force')) 'a reload erases the only copy of an unsent draft, silently'
+Check 'open-page points at cdp.ps1 -Shot instead' ($openTxtI -match 'cdp\.ps1 -Shot') 'the next person reaches for the command that navigates'
+$cdpTxtI = [System.IO.File]::ReadAllText((Join-Path $repo 'references\cdp-channel.md'), [System.Text.Encoding]::UTF8)
+Check 'cdp-channel separates the two jobs' (($cdpTxtI -match '开页和取证是两个动作') -and ($cdpTxtI -match 'navigated: true')) 'the rule is not written down, so it drifts back'
+Check 'cdp-channel tells readers to pass -Url before re-fetching a code' (($cdpTxtI -match '要带 `-Url` 才会重新跳页刷新')) 're-running without -Url silently does nothing now'
+Check 'SKILL says no -Url means no navigation' (($skillTxt6 -match '不给 `-Url` 就不动页面') -or ($skillH -match '不给就不动页面')) 'the entry doc still implies the command always opens the page'
+
+Write-Output '--- 35j. the quickstart, the rights gate and the first command agree ---'
+$quickTxt = [System.IO.File]::ReadAllText((Join-Path $repo 'QUICKSTART-single.md'), [System.Text.Encoding]::UTF8)
+Check 'QUICKSTART asks about the member package' (($quickTxt -match '会员包') -and ($quickTxt -match 'fill\.member_package')) 'the fast path cannot pass check-config without it, and that page never mentioned it'
+Check 'QUICKSTART says the AI answer has no blank option' (($quickTxt -match '没有「不填」这一档') -and ($quickTxt -match 'fill\.ai_work\.mode: blank')) 'a fast path that allows blank walks straight back into the loophole'
+Check 'QUICKSTART asks album type and version' (($quickTxt -match 'fill\.album_type') -and ($quickTxt -match 'fill\.album_version')) 'a single still creates an album container, and the silent default is 专辑'
+$aiBlankCfg = Join-Path $cfgDir 'ai-work-blank.json'
+$null = New-Item -ItemType Directory -Force -Path $cfgDir
+Write-JsonFile $aiBlankCfg ([ordered]@{
+    artist = 'Tester'
+    account = [ordered]@{ verified = $true; ai_agreement_accepted = $false }
+    defaults = [ordered]@{ language = $langOk; genre = $genreOk; ai_work = $false; ai_tool = ''; license = $licOk; expected_lyric_lines = 4
+        album_type = '专辑'; album_version = '录音室版'; member_package = 'on' }
+    fill = [ordered]@{ song_type = [ordered]@{ mode = 'blank' }; version = [ordered]@{ mode = 'blank' }
+        publish_timing = [ordered]@{ mode = 'blank' }; ai_work = [ordered]@{ mode = 'blank' } }
+    release = [ordered]@{ unit = 'single'; name = 'SmokeSingle'; cover = 'cover.jpg'; cover_source = 'user'; release_date = 'auto'; schedule = 'once'; batch_size = 1 }
+    tracks = @((New-Track 'Track01' $moodOk $sceneOk $lyrPath))
+    notes_template = 'note'
+} | ConvertTo-Json -Depth 8)
+$outAiBlank = (& (Join-Path $scripts 'check-config.ps1') -Config $aiBlankCfg) -join "`n"
+$codeAiBlank = $LASTEXITCODE
+Check 'check-config refuses a blank AI-work answer' (($codeAiBlank -eq 2) -and ($outAiBlank -match 'nobody deciding it')) ("exit=$codeAiBlank") 'blank inherits the pre-ticked 否, so the work is declared non-AI by a default'
+$qcsTxt = [System.IO.File]::ReadAllText((Join-Path $repo 'references\qc-checklist.md'), [System.Text.Encoding]::UTF8)
+Check 'qc-checklist asks for -ReuseBlank, not -NewTab' (($qcsTxt -match '-ReuseBlank') -and ($qcsTxt -notmatch 'open-page\.ps1 -NewTab')) 'the checklist failed a correct run and approved one that leaves the draft behind'
+$cdpTxtJ = [System.IO.File]::ReadAllText((Join-Path $repo 'references\cdp-channel.md'), [System.Text.Encoding]::UTF8)
+Check 'cdp-channel opens with -ReuseBlank' (($cdpTxtJ -match '调用带 `-ReuseBlank`') -and ($cdpTxtJ -notmatch '调用带 `-NewTab`')) 'two opening moves live in one file'
+$hostTxt = [System.IO.File]::ReadAllText((Join-Path $repo 'references\host-control.md'), [System.Text.Encoding]::UTF8)
+Check 'host-control opens with -ReuseBlank' (($hostTxt -match '第一次调用必须带 `-ReuseBlank`') -and ($hostTxt -notmatch '第一次调用必须带 `-NewTab`')) 'the host prep doc contradicts the channel doc'
+
+Write-Output '--- 35k. one canonical statement per conflict ---'
+$cdpTxtK = [System.IO.File]::ReadAllText((Join-Path $repo 'references\cdp-channel.md'), [System.Text.Encoding]::UTF8)
+Check 'cdp-channel does not raise the window by default' (($cdpTxtK -match '默认全程不置前') -and ($cdpTxtK -notmatch '当前取舍是：\*\*跑的时候让窗口在前台')) 'two rules said opposite things and the old one survived'
+$pbTxtK = [System.IO.File]::ReadAllText((Join-Path $repo 'references\upload-playbook.md'), [System.Text.Encoding]::UTF8)
+Check 'playbook does not require foreground focus before clicking' (($pbTxtK -notmatch '窗口不在前台就别点控件') -and ($pbTxtK -match '先回读状态，确实没开再置前重试一次')) 'the old rule made a routine click look broken in the background'
+$readmeK = [System.IO.File]::ReadAllText((Join-Path $repo 'README.md'), [System.Text.Encoding]::UTF8)
+Check 'README does not promise a window on top' (($readmeK -notmatch '窗口置顶') -and ($readmeK -match '不抢焦点')) 'the close-out recipe contradicted the channel rules'
+Check 'README names the five project questions as a different set' (($readmeK -match '立项五问') -and ($readmeK -match '不是同一组')) 'two different lists both called 五问, so one silently replaces the other'
+Check 'README admits the form gate has no script outside CDP' (($readmeK -match '不假装它也有一道自动闸') -or ($readmeK -match '别的通道按清单人工核')) 'a gate that cannot run is advertised as a gate'
+$skillK = [System.IO.File]::ReadAllText((Join-Path $repo 'SKILL.md'), [System.Text.Encoding]::UTF8)
+Check 'SKILL sends qr_file, not a window picture' (($skillK -match '把 `qr_file`') -and ($skillK -notmatch '必须把窗口截图发到对话里请用户扫')) 'the entry doc still tells the agent to photograph the screen'
+Check 'SKILL asks about the artist name' (($skillK -match '署名见 §1 第 6 项') -or ($skillK -match '6\. \*\*署名\*\*')) 'whether the credit is asked was decided in three different places'
+$qcK = [System.IO.File]::ReadAllText((Join-Path $repo 'references\qc-checklist.md'), [System.Text.Encoding]::UTF8)
+Check 'qc-checklist ships the exported code, not a viewport check' (($qcK -match '`qr_file`') -and ($qcK -notmatch '看过 `viewport`')) 'the checklist demanded evidence that no longer means anything'
+$quickK = [System.IO.File]::ReadAllText((Join-Path $repo 'QUICKSTART-single.md'), [System.Text.Encoding]::UTF8)
+Check 'QUICKSTART asks mood and scene as a选择框' (($quickK -match '情绪 / 场景') -and ($quickK -match '三档选择框')) 'the fast path fills tags nobody agreed to, which is what happened on 午夜频率'
+Check 'nine-before-upload and nine-on-form are not the same nine' (($skillK -match '上传前九项') -and ($quickK -match '表单九格')) 'both lists had nine items and the same name, so answering one looked like answering the other'
+
+Write-Output '--- 35l. protocol scroll: geometry, not a magic count ---'
+$pbScroll = [System.IO.File]::ReadAllText((Join-Path $repo 'references\upload-playbook.md'), [System.Text.Encoding]::UTF8)
+$qcScroll = [System.IO.File]::ReadAllText((Join-Path $repo 'references\qc-checklist.md'), [System.Text.Encoding]::UTF8)
+$pfScroll = [System.IO.File]::ReadAllText((Join-Path $repo 'references\pitfalls.md'), [System.Text.Encoding]::UTF8)
+$qbScroll = [System.IO.File]::ReadAllText((Join-Path $repo 'QUICKSTART-single.md'), [System.Text.Encoding]::UTF8)
+Check 'protocol scroll is derived, never a fixed count' (
+  ($pbScroll -match 'ceil\(差值 / 300\)') -and
+  ($pbScroll -notmatch '12 次 `Input') -and
+  ($qcScroll -notmatch '16–28 次') -and
+  ($pfScroll -notmatch '16–28 次') -and
+  ($qbScroll -notmatch '16–28 次')
+) 'two different constants described the same act, and one of them also listed a scrollbar drag that never unlocks the box'
+
+Write-Output '--- 35m. license cards: AI and non-AI are different sets, in the docs too ---'
+$qcLic = [System.IO.File]::ReadAllText((Join-Path $repo 'references\qc-checklist.md'), [System.Text.Encoding]::UTF8)
+Check 'license check names the non-AI cards, not the AI ones' (
+  ($qcLic -match '非独家歌曲授权') -and
+  ($quickK -match '非独家歌曲授权') -and
+  ($quickK -match '只在 AI 页存在')
+) 'the checklist sent the operator to a card that does not exist on the non-AI page, so the run stalls at submit'
+
+Write-Output '--- 35n. one counting system, no self-certified install ---'
+$profN = [System.IO.File]::ReadAllText((Join-Path $repo 'references\profile.md'), [System.Text.Encoding]::UTF8)
+$readmeN = [System.IO.File]::ReadAllText((Join-Path $repo 'README.md'), [System.Text.Encoding]::UTF8)
+Check 'the profile questions are seven everywhere' (
+  ($skillK -match '七项口径') -and
+  ($profN -match '## §1 七问口径') -and
+  ($skillK -notmatch '五项必问') -and
+  ($profN -notmatch '五项必问') -and
+  ($readmeN -notmatch '口径五问')
+) 'two different five-item lists both called 必问, so answering one looked like answering the other'
+Check 'QUICKSTART no longer counts its own questions' (($quickK -notmatch '六问口径') -and ($quickK -notmatch '上传前还有四问') -and ($quickK -match '上传前九项')) 'every re-count was a new number, and each one drifted from check-config'
+Check 'the nine grid carries 发布时间, not 发行日期' (($skillK -match '发布时间、专辑类型、专辑版本') -and ($quickK -match '发布时间')) 'publish_timing is a required key; leaving it out of the list produced a config that still had to be fixed later'
+Check 'missing answers are graded, not all called ERROR' (($skillK -match '缺答不是一律 ERROR') -and ($skillK -notmatch '缺任何一项 `check-config` 判 ERROR')) 'the doc promised ERROR for four keys the script only warns about, so a clean run looked like a broken script'
+Check 'mood and scene are not described as pre-filled' (($skillK -match '选填且无预填值') -and ($skillK -notmatch '情绪/场景/活动/关联 Beat 这些下拉）一律给三档')) 'the invariant told the agent to offer "keep the default" for fields that have no default'
+Check 'the install check is not allowed to write its own baseline' ($skillK -match '不带 `-Write`') '-Write would turn whatever is on disk into the standard, so a half-updated copy certifies itself'
+Check 'no stale version in the update examples' (($skillK -notmatch '1\.18\.1') -and ($readmeN -notmatch '1\.18\.1')) 'an example pinned to an old version teaches the wrong expectation about what "behind" means'
+$launchInstr = [regex]::Matches($skillK, 'open-page\.ps1 -ReuseBlank -Url').Count
+Check 'the launch recipe appears in exactly one place' ($launchInstr -eq 1) "open-page first-command recipe appears $launchInstr times, so two copies will drift apart"
 
 Write-Output '--- 36. doctor is the mandatory last step of an install ---'
 Check 'SKILL makes doctor the last install step' (($skillTxt6 -match '安装 / 升级 / 重装之后') -and ($skillTxt6 -match 'doctor')) 'SKILL does not gate an install on doctor'
@@ -1525,6 +1694,18 @@ Check 'check-config warns when artist_id is missing' ($outSix -match 'artist_id'
 
 Write-Output '---'
 Write-Output ("RESULT: {0} passed, {1} failed" -f $pass, $fail)
+# The docs quote this total, and they have gone stale twice. Comparing after the fact
+# (instead of inside a Check) is the only way to compare against the real count without
+# the assertion changing the count it asserts on.
+$docReadme = Join-Path $repo 'README.md'
+if (Test-Path -LiteralPath $docReadme) {
+    $docTxt = [System.IO.File]::ReadAllText($docReadme, [System.Text.Encoding]::UTF8)
+    $docNum = @([regex]::Matches($docTxt, '逻辑自测，(\d+) 项') | ForEach-Object { $_.Groups[1].Value })
+    $total = $pass + $fail
+    if ($docNum.Count -eq 1 -and $docNum[0] -ne [string]$total) {
+        Write-Output ("STALE: README says {0} checks, this run has {1} -- update README and SKILL.md" -f $docNum[0], $total)
+    }
+}
 if ($fail -gt 0) { exit 1 }
 Write-Output 'ALL CHECKS PASSED'
 exit 0

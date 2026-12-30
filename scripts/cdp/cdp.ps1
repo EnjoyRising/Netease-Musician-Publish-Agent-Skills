@@ -21,6 +21,9 @@
     The output also carries the viewport size, so a screenshot that came back as a
     cropped half-window is visible in the data and not only in the picture.
 
+-Shot takes a PATH (a [string] parameter needs a value; a bare "-Shot" is a binding
+    error, not a switch). Omit it when no picture is needed.
+
 .EXAMPLE
     pwsh ./scripts/cdp/cdp.ps1 -NewTab -Navigate 'https://music.163.com/musician/artist/home' -WaitMs 6000 -Shot '.\cache\shots\login.png'
     pwsh ./scripts/cdp/cdp.ps1 -Eval "location.href"
@@ -60,7 +63,7 @@ try {
         else { $out.result = Invoke-CdpEval -Session $session -Expression $Eval -Await }
     }
 
-    $state = Invoke-CdpEval -Session $session -Expression '({u: location.href, t: document.title, w: innerWidth, h: innerHeight})'
+    $state = Invoke-CdpEvalRetry -Session $session -Expression '({u: location.href, t: document.title, w: innerWidth, h: innerHeight})'
     $out.url = $state.u
     $out.title = $state.t
     $out.viewport = ('{0}x{1}' -f $state.w, $state.h)

@@ -139,6 +139,42 @@ function (text) {
 }
 '@
 
+$hitsJs = @'
+(() => {
+  const SEL = __SEL__, TXT = __TXT__, SCOPE = __SCOPE__, IDX = __IDX__;
+  const t = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const root = SCOPE ? document.querySelector(SCOPE) : document;
+  if (!root) return 0;
+  if (SEL) return document.querySelectorAll(SEL).length;
+  const leaves = [...root.querySelectorAll('*')].filter(e => e.children.length === 0 && e.offsetParent !== null);
+  let f = leaves.filter(e => t(e.textContent) === TXT);
+  if (!f.length) f = leaves.filter(e => t(e.textContent).includes(TXT));
+  return f.length;
+})()
+'@
+$hitsJs = $hitsJs.Replace('__SEL__', ($(if ($Selector) { "'" + ($Selector -replace "'", "\'") + "'" } else { 'null' })))
+$hitsJs = $hitsJs.Replace('__TXT__', ($(if ($Text) { "'" + ($Text -replace "'", "\'") + "'" } else { 'null' })))
+$hitsJs = $hitsJs.Replace('__SCOPE__', ($(if ($Scope) { "'" + ($Scope -replace "'", "\'") + "'" } else { 'null' })))
+$hitsJs = $hitsJs.Replace('__IDX__', [string]$Index)
+
+# Where did the text actually go? A field that stayed empty while the text sits one
+# control over is the worst failure here: the target's own value reads fine as "no
+# change", and the mistake only surfaces at submit time. So after typing, look for the
+# same string in every editable element on the page.
+$scanFn = @'
+function (text) {
+  const els = [...document.querySelectorAll('input, textarea, [contenteditable=""], [contenteditable=true]')];
+  const val = (el) => (el.value !== undefined ? el.value : (el.textContent || ''));
+  const hits = [];
+  els.forEach((el, i) => {
+    const v = val(el);
+    if (!v || v.indexOf(text) < 0) return;
+    hits.push({ tag: el.tagName, id: el.id || '', cls: (el.className || '').toString().slice(0, 24), len: v.length });
+  });
+  return { in_self: val(this).indexOf(text) >= 0, found: hits.length, where: hits.slice(0, 5) };
+}
+'@
+
 $session = Open-CdpSession -Port $Port -UrlFilter $UrlFilter -TimeoutMs $TimeoutMs -TargetId $TargetId -StateFile $StateFile
 try {
     # Resolve to an objectId, not to a value: every later step then acts on that exact
@@ -156,6 +192,10 @@ try {
         objectId = $objId; functionDeclaration = $stateFn; returnByValue = $true
     }
     $s0 = $st0.result.value
+    # How many elements the selector matched. One is the normal case; more means the
+    # text may have gone into the wrong one, so it is reported instead of hidden.
+    $hits = 1
+    try { $hv = Invoke-CdpEvalRetry -Session $session -Expression $hitsJs; if ($null -ne $hv) { $hits = [int]$hv } } catch { }
     $bad = @('file', 'checkbox', 'radio', 'submit', 'button', 'reset', 'range', 'color')
     if ($bad -contains $s0.type) {
         throw ('that is <input type=' + $s0.type + '>, not a text field: use setfile.ps1 for files, click.ps1 for toggles/buttons')
@@ -202,8 +242,20 @@ try {
         }
     }
 
+    # Landing check: did the text end up where it was aimed? in_self is the only thing
+    # that gates success; duplicates elsewhere are reported, not treated as failure --
+    # a summary bar that echoes the album name is normal, an empty target is not.
+    $scan = $null
+    try {
+        $sr = Invoke-Cdp -Session $session -Method 'Runtime.callFunctionOn' -Params @{
+            objectId = $objId; functionDeclaration = $scanFn; arguments = @(@{ value = $payload }); returnByValue = $true
+        }
+        $scan = $sr.result.value
+    } catch { $scan = $null }
+    $landed = if ($scan) { [bool]$scan.in_self } else { [bool]$ok }
+
     $res = [ordered]@{
-        ok        = $ok
+        ok        = ($ok -and $landed)
         mode      = $mode
         tag       = $s1.tag
         type      = $s1.type
@@ -214,15 +266,27 @@ try {
         actual    = $s1.len
         head      = $s1.head
         tail      = $s1.tail
+        hits      = $hits
+        in_target = $landed
         target    = $session.Target.id
         target_source = $session.Source
     }
+    if ($hits -gt 1) { $res.hits_warning = ('the selector matches ' + $hits + ' elements; the text went into the first one. Narrow the selector if that was not the field you meant') }
     if ($truncated) { $res.truncated_at = $s1.maxLength }
+    if ($scan) {
+        $res.found = $scan.found
+        if ($scan.where) { $res.found_in = $scan.where }
+    }
     if ($session.Note) { $res.warning = $session.Note }
-    $res | ConvertTo-Json -Compress
+    $res | ConvertTo-Json -Compress -Depth 6
 
-    if (-not $ok) {
-        throw ('text did not land: expected ' + $expected + ' chars, field holds ' + $s1.len + '. Read the field before typing again -- a second blind attempt can append the same text twice.')
+    if (-not $ok -or -not $landed) {
+        $where = $null
+        if ($scan -and $scan.where -and -not $scan.in_self) {
+            $where = (($scan.where | ForEach-Object { ($_.tag + $(if ($_.id) { '#' + $_.id } else { '.' + $_.cls })) }) -join ', ')
+        }
+        $tail = if ($where) { '; the target looks unchanged but ' + $scan.found + ' other field(s) now hold it (' + $where + ')' } else { '' }
+        throw ('text did not land: expected ' + $expected + ' chars, field holds ' + $s1.len + $tail + '. Read the fields before typing again -- a blind retry leaves the same text in two places.')
     }
 }
 finally {

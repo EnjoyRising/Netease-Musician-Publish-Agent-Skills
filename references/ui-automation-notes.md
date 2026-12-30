@@ -141,6 +141,6 @@ AX 点击对下拉浮层、主按钮反复无效时，要么退回截图坐标�
 完整做法见 `references/cdp-channel.md`，工具在 `scripts/cdp/`。只有四条必须先记住：
 
 1. **默认 profile 开不了调试端口**，必须另起 `--user-data-dir`；而复制 profile 也带不过登录态（App-Bound 加密），**要用户本人扫一次码**。
-2. **不许按网址挑窗口**：全新 profile 首次启动的「登录以同步」窗也是 `page`。一次运行的第一条命令用 `scripts/cdp/open-page.ps1 -NewTab`（或 `cdp.ps1 -NewTab`），自己开标签、按 target id 锁定，后续脚本自动复用；输出里 `target_source` 应为 `pinned`/`newtab`。
+2. **不许按网址挑窗口**：全新 profile 首次启动的「登录以同步」窗也是 `page`。一次运行的第一条命令用 `scripts/cdp/open-page.ps1 -ReuseBlank -Url '<业务地址>'`（接管首屏空白页、按 target id 锁定，后续脚本自动复用）；`-NewTab` 只在 pin 丢了时用于恢复，它会把后续命令挪到新标签、把草稿留在旧标签。输出里开工那条是 `reuseblank`，之后应为 `pinned`。
 3. **`DOM.querySelector` 的 nodeId 只在当前 WebSocket 内有效**，查和设文件必须在同一次调用里（`scripts/cdp/setfile.ps1` 就是为这个存在的）。
 4. **合成 `el.click()` 不生效**的地方（发布作品 popover、卡片单选、antd 下拉项），坐标点击有效——但坐标要**当场用 `getBoundingClientRect` 算**，别复用截图里量到的旧值，页面一滚动就全错。
