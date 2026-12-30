@@ -1,7 +1,7 @@
 ---
 name: netease-musician-publish
 description: 把音轨发布到网易云音乐人后台的通用作业手册。按用户口径配置文件（profile）填表、分批上传、QC 复核、签约提交、打包归档；支持单曲 / EP / 专辑 / 连续系列四种容器，支持已有成品、已有歌词草稿、从零创作三种素材来源，支持补发驳回曲目与审核中追加。当用户说要「发一首歌 / 发一张专辑 / 发一批歌到网易云音乐人」，或要补发、追加、整理归档已发布作品时使用。不用于下载歌曲、播放控制、歌单与评论运营。
-version: 1.19.6
+version: 1.20.0
 ---
 
 # 网易云音乐人 · 作品发布
@@ -33,7 +33,7 @@ version: 1.19.6
 4. 授权类型：独家 / 非独家，各有什么代价。
 5. **作品放哪儿**：桌面（`<用户桌面>\<RELEASE>`）、用户指定的绝对路径（`paths.mode: custom`），还是工作目录 `releases\`（`paths.mode: skill`）——三项都合法，由他选，别替他挑。**他已经有音频或歌词文件时跳过这一问**：文件就在那儿，直接用它现有的位置，这一问只服务于"要生成 / 从零建"的情形。**选自定义就必须由他给出地址**：不给地址就先停在这一问，不许自己编一个"看起来合适"的目录（`D:\Music`、桌面、当前工作目录都不算答案），也不许拿相对路径或占位符凑数；`check-config` 对 `mode: custom` 但 `root` 空/相对/占位符一律判 ERROR。见 `references/profile.md` §2.7。
 
-**九个问项必须在上传前问完**（不是表单上现补）：歌曲类型、歌曲版本、是否 AI 作品、专辑类型、专辑版本、发行日期（三档：1 AI 帮忙填 / 2 用户自己填 / 3 不动默认），语种与曲风标签（两档：1 AI 帮忙填 / 2 用户自己填），收益页的会员包（三档：1 AI 选 / 2 勾选 / 3 不勾选）。平台会预填前六项，但预填不等于用户同意，**不许默认**；全部落配置 `fill` 块与 `defaults`（`references/profile.md` §2.5），选 1 的提交前要复述。**缺任何一项 `check-config` 判 ERROR，不许先开工后补问。**其余字段（署名、笔记文案）可按平台默认处理，但**提交前要复述一遍**给用户确认。**选填项同样必须逐项问用户三选一**——`ai`（Agent 起草、他点头）/ `custom`（他给值）/ `blank`（不填）**，写进配置的 `optional` 块；文件类与平台选择类不允许 `ai`。见 `references/profile.md` §2.5。采集方法与字段说明见 `references/profile.md`，配置样例两份：`examples/release.config.sample.json`（标 AI）与 `examples/release.config.non-ai.sample.json`（不标 AI）。
+**九个问项必须在上传前问完**（不是表单上现补）：歌曲类型、歌曲版本、是否 AI 作品、专辑类型、专辑版本、发行日期（三档：1 AI 帮忙填 / 2 用户自己填 / 3 不动默认），语种与曲风标签（两档：1 AI 帮忙填 / 2 用户自己填），收益页的会员包（三档：1 AI 选 / 2 勾选 / 3 不勾选；**仅原创非AI歌曲问**，AI 作品的收益页没有这个区块，不问）。平台会预填前六项，但预填不等于用户同意，**不许默认**；全部落配置 `fill` 块与 `defaults`（`references/profile.md` §2.5），选 1 的提交前要复述。**缺任何一项 `check-config` 判 ERROR，不许先开工后补问。** 选择框超时关闭**不等于**用户选了 1（AI 帮忙填）或 3（不动默认）：权益类（是否 AI 作品、发布时间、授权卡、会员包）缺答直接 **ERROR** 停住，非权益类（歌曲类型/版本、专辑类型/版本）可由 Agent 代填但要记进 `defaults.assumed_by_agent` 并在提交前逐项复述。**题干按三档写**：硬权益（是否 AI 作品、AI 协议、会员包）一直等、不写时限；发布时间写 120 秒 + 超时按「立即发布」；其余四个选择框写 120 秒 + 超时由 **AI 代填**并复述。选项标签用第二人称。**授权卡不属于"每次必问"**：配置里有值就沿用，只在缺值或用户要改时确认（§2.5.0）。**协议签署按「标不标 AI」分流**：标 AI 作品的《AI歌曲签约协议》在用户明示授权后可由 Agent 代签；不标 AI 的原创/授权声明必须用户本人签。见 `references/profile.md` §2.5.1。其余字段（署名、笔记文案）可按平台默认处理，但**提交前要复述一遍**给用户确认。**选填项同样必须逐项问用户三选一**——`ai`（Agent 起草、他点头）/ `custom`（他给值）/ `blank`（不填）**，写进配置的 `optional` 块；文件类与平台选择类不允许 `ai`。见 `references/profile.md` §2.5。采集方法与字段说明见 `references/profile.md`，配置样例两份：`examples/release.config.sample.json`（标 AI）与 `examples/release.config.non-ai.sample.json`（不标 AI）。
 
 ## 2. 动手之前：先确认"能不能动手"
 
@@ -147,7 +147,7 @@ CDP 那一组不是必选路径，只在用户选了「1 自动化」时才用�
 | 判不清账号有没有入驻 | 看页面元素：左侧「发布作品」+ 作品管理有列表就是已入驻，不看 URL、不猜 |
 | 选了 CDP 但连不上 / 页面要求重新扫码 | `references/cdp-channel.md`：默认 profile 不开调试端口；换 profile 必掉登录态，**不是登录过期** |
 | CDP 命令超时、截图只有半截窗口、点了没反应 | 多半连到了首次运行的「登录以同步」流程窗：`references/cdp-channel.md` §2.3，用 `open-page.ps1 -ReuseBlank` 重开并按 id 锁定 |
-| 扫码页看不到二维码 | 窗口太窄把登录卡裁掉了：`cdp-channel.md` §2.1，启动带 `--window-size=1500,1100`，先看 `viewport` 再请人扫 |
+| 扫码页看不到二维码 | 窗口太窄把登录卡裁掉了：`cdp-channel.md` §2.1，用 `scripts/cdp/launch.ps1` 启动（按屏幕工作区算窗口），再看 `qr_in_viewport` 决定能不能请人扫 |
 
 ## 8. 收尾必须交代
 
@@ -185,13 +185,13 @@ CDP 那一组不是必选路径，只在用户选了「1 自动化」时才用�
 
 **git 不在上表**：它是「维护/开源发布」工具，不是发歌运行时依赖。使用者只要拿到这些文件就能干活，**不需要装 git**——只有维护者迭代、或被要求 `git clone` 时才需要。
 
-**CDP 通道也不需要装东西，但需要一个前提**：浏览器以 `--remote-debugging-port=9222` 启动、且用独立 `--user-data-dir`（常用 profile 上开不出这个端口）。这个 profile 是**登录凭据**，放 `<技能目录>\cdp-profile`——与 `cache\` 同级但**不属于** `cache\`：`cache\` 会被整片清，它不会；`install-manifest` 也已把它排除，不影响完整性核对。**首次用这个 profile 前先跑 `scripts/cdp/profile-bootstrap.ps1 -Apply`**（浏览器关着）：只写该 profile 的 `Default\Preferences` 与根目录 `Local State`，关掉「登录以同步 / 同步浏览数据 / 推荐设置」这类浏览器级提示，**不碰注册表、不影响用户日常的浏览器**。启动参数固定带 `--disable-sync --disable-extensions`——后者是因为机器上别的程序（如 Kimi 桌面端）会通过 `HKCU` 外部扩展指针，每次启动往 profile 里塞一个能读全站数据、能接管调试通道的扩展并弹提示；带这个参数就不装（详见 `references/cdp-channel.md` §2.5）。启动后第一条命令是 `scripts/cdp/open-page.ps1 -ReuseBlank -OsShot -Raise`（接管首屏那个 `about:blank` 占位页、按 id 锁定、页面图 + 整屏图各一张；启动参数里**不要**写业务地址，否则浏览器自己的提示会叠在业务页上，且会丢掉 id 锁定）；落到扫码页要**看整屏图**确认二维码没被盖住，再发到对话里请用户扫，`login: false` 才算登录成功。收尾时问用户删还是留——详见 `references/cdp-channel.md`、`references/host-control.md` §4.6。
+**CDP 通道也不需要装东西，但需要一个前提**：浏览器以 `--remote-debugging-port=9222` 启动、且用独立 `--user-data-dir`（常用 profile 上开不出这个端口）。启动统一用 `scripts/cdp/launch.ps1`——它按当前屏幕工作区算窗口尺寸、把 `--disable-sync --disable-extensions` 等参数定在一处、端口已在跑就什么都不启动，可以每轮无条件调用。这个 profile 是**登录凭据**，放 `<技能目录>\cdp-profile`——与 `cache\` 同级但**不属于** `cache\`：`cache\` 会被整片清，它不会；`install-manifest` 也已把它排除，不影响完整性核对。**首次用这个 profile 前先跑 `scripts/cdp/profile-bootstrap.ps1 -Apply`**（或直接 `launch.ps1 -Bootstrap`）：只写该 profile 的 `Default\Preferences` 与根目录 `Local State`，关掉「登录以同步 / 同步浏览数据 / 推荐设置」这类浏览器级提示，**不碰注册表、不影响用户日常的浏览器**。启动参数固定带 `--disable-sync --disable-extensions`——后者是因为机器上别的程序（如 Kimi 桌面端）会通过 `HKCU` 外部扩展指针，每次启动往 profile 里塞一个能读全站数据、能接管调试通道的扩展并弹提示；带这个参数就不装（详见 `references/cdp-channel.md` §2.5）。启动后第一条命令是 `scripts/cdp/open-page.ps1 -ReuseBlank -OsShot -Raise`（接管首屏那个 `about:blank` 占位页、按 id 锁定、页面图 + 整屏图各一张；启动参数里**不要**写业务地址，否则浏览器自己的提示会叠在业务页上，且会丢掉 id 锁定）；落到扫码页要**看整屏图 + `qr_in_viewport`** 确认二维码真的完整可见，再发到对话里请用户扫，`login: false` 才算登录成功。收尾时问用户删还是留——详见 `references/cdp-channel.md`、`references/host-control.md` §4.6。
 
 自检结果写成一段话给用户，例如：「pwsh ✅、cache ✅、ffmpeg ❌（影响转码体检与规格校验）——要装 ffmpeg 吗？」不要逐条弹问，一次问清。
 
 **开工前顺手验两件事，它们证明的东西不同**：
 
-- `tests/run-smoke.ps1`（318 项断言,全在 `%TEMP%` 与技能 `cache\` 里跑）——**用打桩的假 ffmpeg** 验参数拼装、响度解析与判定，不碰真音频。所以**全绿只说明逻辑对，不等于真机可用**。
+- `tests/run-smoke.ps1`（365 项断言,全在 `%TEMP%` 与技能 `cache\` 里跑）——**用打桩的假 ffmpeg** 验参数拼装、响度解析与判定，不碰真音频。所以**全绿只说明逻辑对，不等于真机可用**。
 - `tests/run-real-ffmpeg.ps1`——装过 ffmpeg 才跑得动：真生成一段正弦、编码成 m4a、真转码、再用 ffprobe 验 `pcm_s16le / 44100 / 2ch`。没装 ffmpeg 时它退 2 并明说「真机链路未验证」，此时不许把转码能力说成已验证。
 
 任何 FAIL 都先停下修，别带着坏工具发歌。

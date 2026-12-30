@@ -10,9 +10,21 @@
     that code needs the picture, not a description of it.
 
     The viewport size is part of the output on purpose: a narrow window clips the
-    login card and hides the QR code behind a horizontal scrollbar. "viewport
-    900x600" is that bug stated as a number, before anyone tries to scan a code that
-    is not on screen.
+    login card and hides the QR code behind a horizontal scrollbar. Two separate
+    judgements come out of it, and they are not the same question:
+
+      viewport        how much room the page has (innerW x innerH, CSS pixels)
+      qr_in_viewport  whether the QR image's box actually fits inside that room
+
+    The first is machine-specific, so it is reported but never required to equal any
+    particular number. The second is a relationship between element and viewport, so
+    it holds on a 1366x768 laptop and a 2560x1440 monitor alike -- that is the one to
+    act on before asking a person to scan. dpr / zoom are reported because a screenshot
+    pixel only equals a CSS pixel when zoom is 100% and DPR is 1.
+
+    Every run also drops cache\cdp\device.json (inner/outer/chrome/window_pos/dpr/
+    zoom/work_area/QR rect). It costs nothing and turns "the click landed in the wrong
+    place" into a comparison instead of an argument.
 
     Login state comes from the URL -- a /#/login hash means the session is gone --
     not from cookies: the musician console does not expose its login cookie to
@@ -69,6 +81,8 @@ param(
     [int]$WaitMs = 6000,
     [int]$ReadyTimeoutMs = 20000,
     [int]$MinWidth = 1100,
+    [string]$DeviceFile = '',
+    [switch]$NoDeviceFile,
     [int]$TimeoutMs = 60000
 )
 
@@ -181,15 +195,68 @@ function Save-WindowShot {
     return [pscustomobject]@{ Path = $Path; Width = $w; Height = $h; Clipped = $clipped }
 }
 
+function Save-DeviceProfile {
+    # The numbers that make a coordinate bug reproducible on another machine: DPR,
+    # zoom, chrome thickness, working area, where the window sits. Written every run,
+    # read only when something goes wrong -- this file plus one screenshot explains
+    # most "the click went to the wrong place" reports.
+    param([string]$Path, $State)
+    if (-not $Path) { $Path = Join-Path $root 'cache\cdp\device.json' }
+    $dir = Split-Path -Parent $Path
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    $wa = $null
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        $r = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+        $wa = ('{0}x{1}' -f $r.Width, $r.Height)
+    }
+    catch { }
+    $o = [ordered]@{
+        at         = (Get-Date).ToString('s')
+        url        = $State.u
+        inner      = ('{0}x{1}' -f $State.w, $State.h)
+        outer      = ('{0}x{1}' -f $State.ow, $State.oh)
+        chrome     = ('{0}x{1}' -f ($State.ow - $State.w), ($State.oh - $State.h))
+        window_pos = ('{0},{1}' -f $State.sx, $State.sy)
+        dpr        = $State.dpr
+        zoom       = $State.zoom
+        work_area  = $wa
+        qr_rect    = $State.qrRect
+        ua         = $State.ua
+    }
+    [System.IO.File]::WriteAllText($Path, ($o | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
+    return $Path
+}
+
 $raised = $false
 $winShot = $null
 $waited = 0
-
 # A fixed sleep is a coin toss on a cold profile: the login card renders its frame at
 # once and the QR image only after its own request comes back, so "waited 6 seconds"
 # can still photograph an empty white card. Poll for the thing that has to be there --
 # a rendered QR image on the login route -- and say how long that took.
-$probeJs = '(() => { const big = [...document.images].some(i => i.naturalWidth >= 120 && i.naturalHeight >= 120); return { u: location.href, t: document.title, w: innerWidth, h: innerHeight, qr: big, rs: document.readyState }; })()'
+#
+# "Rendered" is not the same as "scannable": the card can be fully drawn and still sit
+# half outside a narrow viewport. qr_in_rect measures the image box against the
+# viewport, which is a relationship, so it holds on any screen size -- unlike a
+# hardcoded minimum width, which only describes the machine it was measured on.
+$probeJs = @'
+(() => {
+  const big = [...document.images].filter(i => i.naturalWidth >= 120 && i.naturalHeight >= 120);
+  const el = big[0];
+  const r = el ? el.getBoundingClientRect() : null;
+  const inVp = !!r && r.width >= 100 && r.height >= 100 && r.left >= -1 && r.top >= -1 &&
+               r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1;
+  return {
+    u: location.href, t: document.title, w: innerWidth, h: innerHeight,
+    ow: outerWidth, oh: outerHeight, sx: screenX, sy: screenY,
+    qr: big.length > 0, qrInVp: inVp,
+    qrRect: r ? [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] : null,
+    dpr: devicePixelRatio, zoom: Math.round((outerWidth / innerWidth) * 100) / 100,
+    rs: document.readyState, ua: navigator.userAgent
+  };
+})()
+'@
 
 $session = Open-CdpSession -Port $Port -UrlFilter 'music.163.com' -TimeoutMs $TimeoutMs -TargetId $TargetId -StateFile $StateFile -NewTab:$NewTab -ReuseBlank:$ReuseBlank -NewTabUrl $Url
 try {
@@ -229,23 +296,35 @@ finally {
 
 $login = [bool]($state.u -like '*/login*')
 $narrow = [bool]($state.w -lt $MinWidth)
+$qrInVp = [bool]$state.qrInVp
 
 $hint = @()
 if ($login) { $hint += 'login screen: ask the user to scan the QR code in that window, then re-run with -Shot to confirm the workbench' }
-if ($narrow) { $hint += ('viewport is {0}x{1}, narrower than {2}: the login card gets clipped, relaunch the browser with --window-size=1500,1100' -f $state.w, $state.h, $MinWidth) }
+if ($narrow) { $hint += ('viewport is {0}x{1}, narrower than {2}: the login card gets clipped, relaunch with scripts/cdp/launch.ps1 (sizes itself to the screen) or widen this window' -f $state.w, $state.h, $MinWidth) }
 if ($login -and -not $state.qr) { $hint += 'the login card is still empty: the QR image has not rendered yet (network slow or the card is blocked). Do not send this picture; re-run in a few seconds' }
+if ($login -and $state.qr -and -not $qrInVp) { $hint += ('the QR image is drawn but sits outside the viewport (rect={0} viewport={1}x{2}): the code is clipped or scrolled off. Maximize the window, then re-run before asking anyone to scan' -f (($state.qrRect | ForEach-Object { $_ }) -join ','), $state.w, $state.h) }
+
+$devicePath = $null
+if (-not $NoDeviceFile) {
+    try { $devicePath = Save-DeviceProfile -Path $DeviceFile -State $state } catch { $devicePath = $null }
+}
 
 $out = [ordered]@{
-    url           = $state.u
-    title         = $state.t
-    viewport      = ('{0}x{1}' -f $state.w, $state.h)
-    login         = $login
-    qr_rendered   = [bool]$state.qr
-    waited_ms     = $waited
-    shot          = $Shot
-    target        = $session.Target.id
-    target_source = $session.Source
+    url            = $state.u
+    title          = $state.t
+    viewport       = ('{0}x{1}' -f $state.w, $state.h)
+    dpr            = $state.dpr
+    zoom           = $state.zoom
+    login          = $login
+    qr_rendered    = [bool]$state.qr
+    qr_in_viewport = $qrInVp
+    qr_rect        = $state.qrRect
+    waited_ms      = $waited
+    shot           = $Shot
+    target         = $session.Target.id
+    target_source  = $session.Source
 }
+if ($devicePath) { $out.device_file = $devicePath }
 if ($session.Note) { $out.warning = $session.Note }
 if ($Raise -or $OsShot) { $out.raised = $raised }
 if ($OsShot) {

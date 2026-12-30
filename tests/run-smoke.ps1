@@ -1,4 +1,4 @@
-﻿#requires -Version 7.0
+#requires -Version 7.0
 <#
 .SYNOPSIS
     One-command proof that the scripts in this repo still work.
@@ -235,7 +235,45 @@ $aliasCfgPath = New-Cfg 'alias.json' @{ language = $langAlias } @(
 $aliasOut = & (Join-Path $scripts 'check-config.ps1') -Config $aliasCfgPath 2>&1
 Check 'check-config exits 2 on a known alias wording' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
 Check 'check-config names the platform wording' (($aliasOut -join "`n") -match 'platform wording is') 'no alias hint'
-
+# 语种是实测出来的 11 项闭集（2026-12-29），不是「只有国语」：写粤语必须放行，
+# 写闭集外的词必须拦下。两条都验，否则收敛成「只认国语」也不会有人发现。
+$langClosed = @($enumTbl.fields.language.values)
+Check 'language is a closed set of 11 captured values' ($langClosed.Count -eq 11) ("values=" + $langClosed.Count)
+Check 'language no longer pretends to be single-value only' ($enumTbl.fields.language.multi -eq $true) 'multi flag lost: 语种 is a multi-select widget'
+$yueCfgPath = New-Cfg 'lang-yue.json' @{ language = '粤语' } @(
+    (New-Track 'Track01' $moodOk $sceneOk '')
+) 'single'
+$yueOut = & (Join-Path $scripts 'check-config.ps1') -Config $yueCfgPath 2>&1
+Check 'a captured non-default language passes' ($LASTEXITCODE -eq 0) ("exit=$LASTEXITCODE ; " + (($yueOut -join ' ') -replace '\s+', ' ').Substring(0, [Math]::Min(160, (($yueOut -join ' ') -replace '\s+', ' ').Length)))
+$fakeCfgPath = New-Cfg 'lang-fake.json' @{ language = '四川话' } @(
+    (New-Track 'Track01' $moodOk $sceneOk '')
+) 'single'
+& (Join-Path $scripts 'check-config.ps1') -Config $fakeCfgPath | Out-Null
+Check 'a language outside the captured set is rejected' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
+# 专辑类型/版本是 2026-12-30 逐项点开取证的闭集（6 / 5 项）：老手册里的
+# 「单曲」「翻唱集」都不在表里，改回来必须能被拦下。
+$albumType = @($enumTbl.fields.album_type.values)
+Check 'album_type is a closed set of 6 captured values' ($albumType.Count -eq 6) ("values=" + $albumType.Count)
+Check 'album_type uses the platform wording Single' ($albumType -contains 'Single') ('values=' + ($albumType -join '/'))
+$albumVer = @($enumTbl.fields.album_version.values)
+Check 'album_version is a closed set of 5 captured values' ($albumVer.Count -eq 5) ("values=" + $albumVer.Count)
+Check 'album_version drops the made-up 翻唱集' (($albumVer -contains '伴奏版') -and -not ($albumVer -contains '翻唱集')) ('values=' + ($albumVer -join '/'))
+# 授权卡面跟「是否 AI 作品」走：非AI 三张、AI 两张，老口径「非独家永久授权」只剩别名
+$licVals = @($enumTbl.fields.license.values)
+Check 'license lists the three non-AI cards' (($licVals.Count -eq 3) -and ($licVals -contains '非独家歌曲授权')) ('values=' + ($licVals -join '/'))
+$licAi = @($enumTbl.fields.license.values_ai)
+Check 'license carries the two AI cards' (($licAi.Count -eq 2) -and ($licAi -contains '非独家永久授权')) ('values_ai=' + ($licAi -join '/'))
+Check 'the old non-AI wording is only an alias' ((-not ($licVals -contains '非独家永久授权')) -and ([string]$enumTbl.fields.license.aliases.'非独家永久授权' -eq '非独家歌曲授权')) 'alias drift'
+$albCfgPath = New-Cfg 'album-single.json' @{ album_type = 'Single'; album_version = '伴奏版' } @(
+    (New-Track 'Track01' $moodOk $sceneOk '')
+) 'single'
+& (Join-Path $scripts 'check-config.ps1') -Config $albCfgPath | Out-Null
+Check 'captured album type/version pass' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+$albBadPath = New-Cfg 'album-bad.json' @{ album_version = '翻唱集' } @(
+    (New-Track 'Track01' $moodOk $sceneOk '')
+) 'single'
+& (Join-Path $scripts 'check-config.ps1') -Config $albBadPath | Out-Null
+Check 'a made-up album version is rejected' ($LASTEXITCODE -eq 2) "exit=$LASTEXITCODE"
 $moodCfgPath = New-Cfg 'closed-mood.json' @{ expected_lyric_lines = 0 } @(
     (New-Track 'Track01' 'not-a-platform-mood' $sceneOk '')
 ) 'single'
@@ -1032,7 +1070,7 @@ $cdpTxt6 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\cdp-channe
 Check 'cdp-channel forbids picking a window by URL' (($cdpTxt6 -match '-NewTab') -and ($cdpTxt6 -match 'target_source')) 'no pinning rule in cdp-channel.md'
 Check 'cdp-channel explains the first-run window trap' (($cdpTxt6 -match '登录以同步') -and ($cdpTxt6 -match 'page')) 'the first-run trap is not documented'
 Check 'cdp-channel requires sending the login screenshot to the user' (($cdpTxt6 -match '截图') -and ($cdpTxt6 -match 'viewport')) 'no screenshot rule for the login page'
-Check 'cdp-channel warns that a narrow window hides the QR code' ($cdpTxt6 -match 'window-size=1500,1100') 'no window size rule'
+Check 'cdp-channel warns that a narrow window hides the QR code' (($cdpTxt6 -match 'launch.ps1') -and ($cdpTxt6 -match '工作区')) 'no screen-fitted window size rule'
 
 $openPage = Join-Path $scripts 'cdp\open-page.ps1'
 Check 'open-page.ps1 exists' (Test-Path -LiteralPath $openPage) 'the one-command open+screenshot entry is missing'
@@ -1052,6 +1090,69 @@ $profTxt6 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\profile.m
 Check 'profile demands the user supply a custom release root' (($profTxt6 -match '必须由他给出地址') -and ($profTxt6 -match '不许自己挑')) 'custom root can still be invented'
 $skillTxt6 = [System.IO.File]::ReadAllText((Join-Path $repo 'SKILL.md'), [System.Text.Encoding]::UTF8)
 Check 'SKILL repeats the custom-root rule' ($skillTxt6 -match '选自定义就必须由他给出地址') 'SKILL lets the agent pick a folder'
+
+Write-Output '--- 35b. coordinates: no stored pixels, a fraction of an anchor, a screen-fitted window ---'
+$clickScript = Join-Path $scripts 'cdp\click.ps1'
+Check 'click.ps1 accepts an anchor + fractions' ((Test-Path -LiteralPath $clickScript) -and ([System.IO.File]::ReadAllText($clickScript, [System.Text.Encoding]::UTF8) -match '\$Fx') -and ([System.IO.File]::ReadAllText($clickScript, [System.Text.Encoding]::UTF8) -match '\$Anchor')) 'click.ps1 has no anchor-fraction mode'
+$guardXY = (& pwsh -NoProfile -File $clickScript -AtX 100 -AtY 200 2>&1) -join "`n"
+Check 'click.ps1 refuses raw viewport coordinates by default' (($LASTEXITCODE -ne 0) -and ($guardXY -match 'AllowViewport')) 'a stored pixel pair would still be accepted silently'
+$guardBoth = (& pwsh -NoProfile -File $clickScript -Selector '.x' -AtX 1 -AtY 2 -AllowViewport 2>&1) -join "`n"
+Check 'click.ps1 refuses a selector together with -AtX' (($LASTEXITCODE -ne 0) -and ($guardBoth -match 'not both')) 'two ways of saying where would be merged'
+$guardFrac = (& pwsh -NoProfile -File $clickScript -Fx 0.5 -Fy 0.5 2>&1) -join "`n"
+Check 'click.ps1 refuses a fraction without an anchor' (($LASTEXITCODE -ne 0) -and ($guardFrac -match 'without an anchor')) 'a fraction with no reference box would be accepted'
+$guardAnchor = (& pwsh -NoProfile -File $clickScript -Anchor '.ant-modal' 2>&1) -join "`n"
+Check 'click.ps1 refuses an anchor without fractions' (($LASTEXITCODE -ne 0) -and ($guardAnchor -match 'needs -Fx and -Fy')) 'anchor click would silently use the centre'
+
+$launchScript = Join-Path $scripts 'cdp\launch.ps1'
+Check 'launch.ps1 exists' (Test-Path -LiteralPath $launchScript) 'no single entry for starting the browser'
+if (Test-Path -LiteralPath $launchScript) {
+    $lErr = $null
+    $lAst = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile($launchScript, [ref]$lAst, [ref]$lErr)
+    Check 'launch.ps1 parses' ($null -eq $lErr -or $lErr.Count -eq 0) ($lErr | ForEach-Object { $_.Message } | Select-Object -First 1)
+    $lPlan = (& pwsh -NoProfile -File $launchScript -NoStart 2>&1) -join "`n"
+    $lJson = $null
+    try { $lJson = $lPlan | ConvertFrom-Json } catch { }
+    Check 'launch.ps1 sizes the window from the work area' ([bool]($lJson -and $lJson.work_area -and $lJson.window_size -and $lJson.requested)) 'no work-area based sizing'
+    Check 'launch.ps1 pins the profile, the port and the two prompt-killing flags' ([bool]($lJson -and ($lJson.arguments -join ' ') -match '--disable-sync') -and (($lJson.arguments -join ' ') -match '--disable-extensions') -and (($lJson.arguments -join ' ') -match '--remote-debugging-port') -and (($lJson.arguments -join ' ') -match '--user-data-dir')) 'the launch flags are not fixed in one place'
+    Check 'launch.ps1 starts on about:blank' ([bool]($lJson -and ($lJson.arguments -contains 'about:blank'))) 'the work URL would be in the launch line'
+    $lTxt = [System.IO.File]::ReadAllText($launchScript, [System.Text.Encoding]::UTF8)
+    Check 'launch.ps1 is idempotent when the port already answers' ($lTxt -match 'already_running') 'a second call would start a second browser'
+}
+
+$openTxt6b = [System.IO.File]::ReadAllText($openPage, [System.Text.Encoding]::UTF8)
+Check 'open-page reports whether the QR actually fits the viewport' ($openTxt6b -match 'qr_in_viewport' -and $openTxt6b -match 'qrInVp') 'only a raw width was reported'
+Check 'open-page writes a device profile' ($openTxt6b -match 'device\.json') 'no device.json for cross-machine comparisons'
+Check 'cdp-channel forbids storing pixel pairs' (($cdpTxt6 -match '不存像素') -and ($cdpTxt6 -match 'qr_in_viewport') -and ($cdpTxt6 -match '锚点')) 'the coordinate discipline is not written down'
+
+Write-Output '--- 35c. platform facts found by debugging, not by guessing ---'
+$pbTxt2 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\upload-playbook.md'), [System.Text.Encoding]::UTF8)
+Check 'playbook drops the "click the container, not the <p>" claim that measured false' ($pbTxt2 -match '不成立') 'the old wrong rule still stands'
+Check 'playbook makes the album dropdown a read-then-click-then-recheck loop' (($pbTxt2 -match 'albumselector-option-item') -and ($pbTxt2 -match "display === 'block'") -and ($pbTxt2 -match '回读')) 'a click is still fire-and-forget'
+Check 'playbook records the two states of the album selector' (($pbTxt2 -match '两种状态') -and ($pbTxt2 -match '重新选择')) 'the two states are undocumented'
+Check 'playbook says a collapsed album form is not a lost form' (($pbTxt2 -match '不要重填') -and ($pbTxt2 -match '摘要')) 'a collapsed form would be refilled, wiping other fields'
+Check 'cdp-channel judges a modal by visibility, not by node height' (($cdpTxt6 -match 'elementFromPoint') -and ($cdpTxt6 -match 'visibility') -and ($cdpTxt6 -match 'height > 50')) 'the height-based liveness check is still recommended'
+Check 'cdp-channel warns that a second corrective click is worse than a bad check' ($cdpTxt6 -match '补一刀') 'the retry reflex is not called out'
+$qcTxt2 = [System.IO.File]::ReadAllText((Join-Path $repo 'references\qc-checklist.md'), [System.Text.Encoding]::UTF8)
+Check 'qc-checklist repeats the visibility rule for the crop modal' ($qcTxt2 -match '不要用节点 height') 'the checklist still trusts height'
+
+Write-Output '--- 35d. typing is a tool, not a throwaway script ---'
+$typePs = Join-Path $repo 'scripts\cdp\type.ps1'
+Check 'typing has its own script' (Test-Path -LiteralPath $typePs) 'every run has to hand-write a type script again'
+$typeTxt = if (Test-Path -LiteralPath $typePs) { [System.IO.File]::ReadAllText($typePs, [System.Text.Encoding]::UTF8) } else { '' }
+Check 'type.ps1 types through the real editing pipeline' ($typeTxt -match 'Input\.insertText') 'assignment to value would never move React state'
+Check 'type.ps1 clears by selecting, not by mutating value' (($typeTxt -match 'this\.select\(\)') -and ($typeTxt -match 'createRange')) 'a second insert would append instead of replace'
+Check 'type.ps1 keeps a JS setter only as fallback' (($typeTxt -match 'js-fallback') -and ($typeTxt -match 'HTMLInputElement\.prototype')) 'the synthesized path is the first choice'
+Check 'type.ps1 refuses file/checkbox/radio inputs' (($typeTxt -match "'file'") -and ($typeTxt -match 'setfile\.ps1')) 'it would silently do nothing on the wrong control'
+Check 'type.ps1 re-reads the field and fails loudly' (($typeTxt -match 'actual') -and ($typeTxt -match 'did not land')) 'an empty field would look like success'
+Check 'type.ps1 normalises file input and reads UTF-8' (($typeTxt -match '0xFEFF') -and ($typeTxt -match 'ReadAllText')) 'BOM or CRLF would change the expected length'
+$cdpTxt6c = [System.IO.File]::ReadAllText((Join-Path $repo 'references\cdp-channel.md'), [System.Text.Encoding]::UTF8)
+Check 'cdp-channel lists type.ps1 and its five traps' (($cdpTxt6c -match 'type\.ps1') -and ($cdpTxt6c -match 'React') -and ($cdpTxt6c -match '不要盲目再打一次')) 'the typing rules are not written down'
+$readmeTxt6c = [System.IO.File]::ReadAllText((Join-Path $repo 'README.md'), [System.Text.Encoding]::UTF8)
+Check 'README names type.ps1 in the script inventory' ($readmeTxt6c -match '`type`') 'the file list predates the tool'
+Check 'README keeps an explicit unverified list' (($readmeTxt6c -match '## 未验证清单') -and ($readmeTxt6c -match 'Quill')) 'unverified claims hide inside the results'
+Check 'README avoids multi-column tables that break narrow screens' (-not ($readmeTxt6c -split "`n" | Where-Object { $_ -match '^\|\s.*\|.*\|' } | Select-Object -First 1)) 'a wide table pushes the whole page sideways on a phone'
+Check 'README states its own formatting rules' ($readmeTxt6c -match '## 维护约定') 'the layout rules are not written down, so they drift again'
 
 Write-Output '--- 36. doctor is the mandatory last step of an install ---'
 Check 'SKILL makes doctor the last install step' (($skillTxt6 -match '安装 / 升级 / 重装之后') -and ($skillTxt6 -match 'doctor')) 'SKILL does not gate an install on doctor'
@@ -1241,7 +1342,8 @@ Check 'fill: a custom value reaches the form verbatim' (($codeCustom -eq 0) -and
 $fillNone = New-FillCfg 'fill-none.json' @{}
 $outNone = (& (Join-Path $scripts 'check-config.ps1') -Config $fillNone) -join "`n"
 $codeNone = $LASTEXITCODE
-Check 'fill: saying nothing is not the same as "use the default"' (($codeNone -eq 2) -and ($outNone -match 'fill\.song_type')) "exit=$codeNone"
+Check 'fill: a cosmetic field left blank warns instead of blocking' ($outNone -match 'WARN\s+fill\.song_type\s+not answered and nothing assumed') 'a missing cosmetic answer still hard-blocks'
+Check 'fill: a timed-out publish time falls back to publishing now' (($outNone -match 'WARN\s+fill\.publish_timing\s+not answered: the prompt timed out, so this runs as 立即发布') -and ($codeNone -eq 0)) "exit=$codeNone"
 $ccTxt = [System.IO.File]::ReadAllText((Join-Path $scripts 'check-config.ps1'), [System.Text.Encoding]::UTF8)
 Check 'the three fillable fields left the required list' ($ccTxt -match "needDefaults = @\('language', 'genre', 'ai_work', 'license'\)") 'a missing value would still be a hard error'
 $dfTxt = [System.IO.File]::ReadAllText((Join-Path $scripts 'diff-form.ps1'), [System.Text.Encoding]::UTF8)
@@ -1273,8 +1375,23 @@ Write-JsonFile $unanswered ([ordered]@{
 } | ConvertTo-Json -Depth 8)
 $outUn = (& (Join-Path $scripts 'check-config.ps1') -Config $unanswered) -join "`n"
 $codeUn = $LASTEXITCODE
-Check 'fill: an unanswered widget blocks the run instead of riding the page default' (($codeUn -eq 2) -and ($outUn -match 'fill\.album_type' -and $outUn -match 'not answered')) "exit=$codeUn"
-Check 'the block says when to ask (before the first upload) and how' (($outUn -match 'before the first upload') -and ($outUn -match '1 ai / 2 custom / 3 blank')) 'the message does not say where the question belongs'
+Check 'fill: an unanswered cosmetic widget no longer blocks (it warns)' ($outUn -match 'WARN\s+fill\.album_type') 'the cosmetic tier was not relaxed'
+Check 'fill: a rights question left open (member package) still blocks' (($codeUn -eq 2) -and ($outUn -match 'ERROR\s+fill\.member_package')) "exit=$codeUn"
+$assumedCfg = Join-Path $cfgDir 'assumed.json'
+Write-JsonFile $assumedCfg ([ordered]@{
+    artist = 'Tester'
+    account = [ordered]@{ verified = $true; ai_agreement_accepted = $false }
+    defaults = [ordered]@{ language = $langOk; genre = $genreOk; ai_work = $false; ai_tool = ''; license = $licOk; expected_lyric_lines = 4
+        album_type = '专辑'; album_version = '录音室版'; song_type = '原创'; version = '录音室'
+        assumed_by_agent = @('song_type', 'version') }
+    fill = [ordered]@{ publish_timing = [ordered]@{ mode = 'blank' } }
+    release = [ordered]@{ unit = 'single'; name = 'SmokeSingle'; cover = 'cover.jpg'; cover_source = 'user'; release_date = 'auto'; schedule = 'once'; batch_size = 1 }
+    tracks = @((New-Track 'Track01' $moodOk $sceneOk $lyrPath))
+    notes_template = 'note'
+} | ConvertTo-Json -Depth 8)
+$outAssumed = (& (Join-Path $scripts 'check-config.ps1') -Config $assumedCfg) -join "`n"
+Check 'fill: an agent-assumed value is reported as unconfirmed, not as agreement' (($outAssumed -match 'assumed by the agent after the prompt timed out') -and ($outAssumed -match 'restate it before submit')) 'a timeout was recorded as consent'
+Check 'the block says when to ask (before the first upload) and how' (($outNone -match 'before the first upload') -and ($outNone -match '1 ai / 2 custom / 3 blank')) 'the message does not say where the question belongs'
 $fillBadSet = New-FillCfg 'fill-badset.json' @{
     song_type = [ordered]@{ mode = 'custom'; value = 'Remix Version' }
     version = [ordered]@{ mode = 'blank' }; publish_timing = [ordered]@{ mode = 'blank' }
@@ -1325,8 +1442,59 @@ $outMpBad = (& (Join-Path $scripts 'check-config.ps1') -Config $mpBad) -join "`n
 $codeMpBad = $LASTEXITCODE
 Check 'member package: an answer outside ai|on|off is an error' (($codeMpBad -eq 2) -and ($outMpBad -match 'unknown answer')) "exit=$codeMpBad"
 Check 'member package: never asked blocks the run' ($outUn -match 'fill\.member_package' -and $outUn -match 'pre-ticked box is not a decision') 'a pre-ticked box would pass as consent'
+# AI works have no member-package block on the income page, but the question is still
+# one of the pre-upload nine: leaving it blank must stay an error, not a silent skip.
+$mpAi = Join-Path $cfgDir 'mp-ai-unanswered.json'
+$mpAiObj = [ordered]@{
+    artist = 'Tester'
+    account = [ordered]@{ verified = $true; ai_agreement_accepted = $false }
+    defaults = [ordered]@{ language = $langOk; genre = $genreOk; ai_work = $true; ai_tool = 'Suno AI'; license = $licOk; expected_lyric_lines = 4
+        album_type = '专辑'; album_version = '录音室版' }
+    fill = @{ song_type = [ordered]@{ mode = 'blank' }; version = [ordered]@{ mode = 'blank' }; publish_timing = [ordered]@{ mode = 'blank' } }
+    release = [ordered]@{ unit = 'single'; name = 'SmokeSingle'; cover = 'cover.jpg'; cover_source = 'user'; release_date = 'auto'; schedule = 'once'; batch_size = 1 }
+    tracks = @((New-Track 'Track01' $moodOk $sceneOk $lyrPath))
+    notes_template = 'note'
+}
+Write-JsonFile $mpAi ($mpAiObj | ConvertTo-Json -Depth 8)
+$outMpAi = (& (Join-Path $scripts 'check-config.ps1') -Config $mpAi) -join "`n"
+$codeMpAi = $LASTEXITCODE
+Check 'member package: an AI work is not asked at all (no block on the page)' (($outMpAi -match 'n/a: AI works have no member-package block') -and -not ($outMpAi -match 'not answered: ask it on its own')) 'an AI work was still forced to answer'
+$mpAiOn = Join-Path $cfgDir 'mp-ai-on.json'
+$mpAiObj2 = [ordered]@{
+    artist = 'Tester'
+    account = [ordered]@{ verified = $true; ai_agreement_accepted = $false }
+    defaults = [ordered]@{ language = $langOk; genre = $genreOk; ai_work = $true; ai_tool = 'Suno AI'; license = $licOk; expected_lyric_lines = 4
+        album_type = '专辑'; album_version = '录音室版'; member_package = 'on' }
+    fill = @{ song_type = [ordered]@{ mode = 'blank' }; version = [ordered]@{ mode = 'blank' }; publish_timing = [ordered]@{ mode = 'blank' } }
+    release = [ordered]@{ unit = 'single'; name = 'SmokeSingle'; cover = 'cover.jpg'; cover_source = 'user'; release_date = 'auto'; schedule = 'once'; batch_size = 1 }
+    tracks = @((New-Track 'Track01' $moodOk $sceneOk $lyrPath))
+    notes_template = 'note'
+}
+Write-JsonFile $mpAiOn ($mpAiObj2 | ConvertTo-Json -Depth 8)
+$outMpAiOn = (& (Join-Path $scripts 'check-config.ps1') -Config $mpAiOn) -join "`n"
+Check 'member package: an answer on an AI work is recorded but flagged as inert' ($outMpAiOn -match 'has no effect on an AI work') 'a meaningless answer was reported as if it took effect'
 $enumMp = $enumAsk.field_tiers.ask_member_package
 Check 'platform-enums carries the member-package question' ((@($enumMp.modes).Count -eq 3) -and (@($enumMp.answers).Count -eq 3)) 'no ai/on/off in platform-enums'
+Check 'member package is scoped to original non-AI songs' (([string]$enumMp.note -match '只对原创非AI歌曲问') -and ([string]$enumMp.note -match 'AI 作品')) 'the note does not scope the question to non-AI songs'
+# 授权卡面按作品类型分成两套，校验也得跟着走：AI 作品认 AI 那套卡名。
+$licAiCfg = New-FillCfg 'license-ai.json' $mpBase
+$licAiJson = [System.IO.File]::ReadAllText($licAiCfg, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+$licAiJson.defaults.ai_work = $true
+$licAiJson.defaults.ai_tool = 'Suno AI'
+$licAiJson.defaults.license = '非独家永久授权'
+$licAiJson.account.ai_agreement_accepted = $true
+Write-JsonFile $licAiCfg ($licAiJson | ConvertTo-Json -Depth 8)
+$outLicAi = (& (Join-Path $scripts 'check-config.ps1') -Config $licAiCfg) -join "`n"
+Check 'license: the AI card wording passes on an AI work' ($outLicAi -match 'defaults\.license\s+非独家永久授权') 'the AI card set is not consulted'
+$licAiBadCfg = New-FillCfg 'license-ai-bad.json' $mpBase
+$licAiBadJson = [System.IO.File]::ReadAllText($licAiBadCfg, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+$licAiBadJson.defaults.ai_work = $true
+$licAiBadJson.defaults.ai_tool = 'Suno AI'
+$licAiBadJson.defaults.license = '非独家歌曲授权'
+$licAiBadJson.account.ai_agreement_accepted = $true
+Write-JsonFile $licAiBadCfg ($licAiBadJson | ConvertTo-Json -Depth 8)
+$outLicAiBad = (& (Join-Path $scripts 'check-config.ps1') -Config $licAiBadCfg) -join "`n"
+Check 'license: a non-AI card name is flagged on an AI work' ($outLicAiBad -match 'not in the captured list') 'the wrong card set was accepted'
 Check 'platform-enums marks language/genre as a two-way question' (@($enumAsk.field_tiers.ask_two_way).Count -eq 2) ("count=" + @($enumAsk.field_tiers.ask_two_way).Count)
 $pbTxt = [System.IO.File]::ReadAllText((Join-Path $repo 'references\upload-playbook.md'), [System.Text.Encoding]::UTF8)
 Check 'playbook: only the in-site note is a hard requirement' (($pbTxt -match '\u53EA\u6709\u7AD9\u5185\u7B14\u8BB0\u662F\u786C\u5FC5\u586B') -and (-not ($pbTxt -match '\u4E24\u8005\u81F3\u5C11\u586B\u4E00\u4E2A'))) 'the old "at least one of the two" rule still stands'

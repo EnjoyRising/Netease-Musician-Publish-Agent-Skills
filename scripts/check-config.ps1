@@ -90,6 +90,21 @@ function Test-Placeholder([string]$v) {
     return $false
 }
 
+# A closed set is closed no matter which file the value came from: an alias is
+# fine, an invented word is not. Both the fill.<k>.value path and the older
+# defaults.<k> literal go through this -- otherwise defaults.<k> was the one
+# honest-looking place where a word the widget cannot show slipped past.
+function Test-EnumAllowed([object]$field, [string]$value) {
+    foreach ($v in @($field.values)) { if ($v -eq $value) { return $true } }
+    $ali = $field.aliases
+    if ($ali) {
+        foreach ($a in @($ali.PSObject.Properties)) {
+            if ($a.Name -eq $value -or [string]$a.Value -eq $value) { return $true }
+        }
+    }
+    return $false
+}
+
 # --- platform wording table -------------------------------------------------
 $enumsPath = $Enums
 if (-not $PSBoundParameters.ContainsKey('Enums')) {
@@ -108,11 +123,12 @@ if ($enumsPath -and (Test-Path -LiteralPath $enumsPath)) {
     Add-Row 'platform_enums' 'INFO' 'disabled by -Enums ""'
 }
 
-function Test-EnumValue([string]$field, [string]$value, [string]$rowName, [switch]$SkipOk) {
+function Test-EnumValue([string]$field, [string]$value, [string]$rowName, [switch]$SkipOk, $ValuesOverride) {
     if (-not $enumTable) { return }
     $f = $enumTable.fields.$field
     if (-not $f) { return }
     $vals = @($f.values | ForEach-Object { [string]$_ })
+    if ($ValuesOverride) { $vals = @($ValuesOverride | ForEach-Object { [string]$_ }) }
     if ($vals.Count -eq 0) {
         Add-Row $rowName 'WARN' 'value set not captured yet: confirm on the form'
         return
@@ -238,9 +254,21 @@ if (-not $cfg.defaults) {
     #   custom -> fill.<key>.value goes into the form verbatim
     #   blank  -> keep what the form pre-filled, touch nothing
     # All nine of these questions belong to the profile step, before the first upload
-    # -- asking them while the form is already on screen is too late. So every one is
-    # hard-required here: an unanswered widget blocks the run instead of nagging.
+    # -- asking them while the form is already on screen is too late.
+    # Two tiers, because a timeout is not consent:
+    #   rights   : ai_work, publish_timing, license, member_package -- nobody may answer
+    #              these on the user's behalf, so a missing answer blocks the run.
+    #   cosmetic : song_type, version, album_type, album_version -- low-stakes wording.
+    #              If the user let the prompt time out the agent may draft one, but the
+    #              config has to say so (defaults.assumed_by_agent) and it is only a
+    #              WARN: the value still gets restated to the user before submit.
     $fillRequired = @('song_type', 'version', 'ai_work', 'album_type', 'album_version', 'publish_timing')
+    # Tier: hard rights (nobody answers these for the user), timed-default (a timeout
+    # publishes now, which is the platform's own default), and cosmetic (agent drafts).
+    $fillRights = @('ai_work')
+    $fillDefaultNow = @('publish_timing')
+    $assumed = @()
+    if ($cfg.defaults.assumed_by_agent) { $assumed = @($cfg.defaults.assumed_by_agent | ForEach-Object { [string]$_ }) }
     foreach ($k in $fillRequired) {
         # An explicit decision under "fill" wins; a literal under "defaults" is the
         # older way of recording the same thing.
@@ -250,10 +278,28 @@ if (-not $cfg.defaults) {
             $lit = [string]$cfg.defaults.$k
             if (Test-Text $lit) {
                 if (Test-Placeholder $lit) { Add-Row "defaults.$k" 'ERROR' 'still a placeholder' }
-                else { Add-Row "defaults.$k" 'OK' $lit }
+                elseif ($enumTable -and $enumTable.fields.$k -and $enumTable.fields.$k.values) {
+                    if (Test-EnumAllowed $enumTable.fields.$k $lit) {
+                        if ($assumed -contains $k) { Add-Row "defaults.$k" 'WARN' ($lit + ' -- assumed by the agent after the prompt timed out; restate it before submit') }
+                        else { Add-Row "defaults.$k" 'OK' $lit }
+                    }
+                    else { Add-Row "defaults.$k" 'ERROR' ("not in the closed set: " + (@($enumTable.fields.$k.values) -join ' / ')) }
+                }
+                else {
+                    if ($assumed -contains $k) { Add-Row "defaults.$k" 'WARN' ($lit + ' -- assumed by the agent after the prompt timed out; restate it before submit') }
+                    else { Add-Row "defaults.$k" 'OK' $lit }
+                }
                 continue
             }
-            Add-Row ("fill.$k") 'ERROR' ("not answered: ask it before the first upload (1 ai / 2 custom / 3 blank), or record defaults.$k")
+            if ($fillRights -contains $k) {
+                Add-Row ("fill.$k") 'ERROR' ("not answered: a rights decision, ask it before the first upload (1 ai / 2 custom / 3 blank) -- a timeout is not consent")
+            }
+            elseif ($fillDefaultNow -contains $k) {
+                Add-Row ("fill.$k") 'WARN' 'not answered: the prompt timed out, so this runs as 立即发布 (publish now); restate it before submit'
+            }
+            else {
+                Add-Row ("fill.$k") 'WARN' 'not answered and nothing assumed: ask it before the first upload (1 ai / 2 custom / 3 blank), or draft one and list it in defaults.assumed_by_agent so the user hears about it before submit'
+            }
             continue
         }
         switch ($mode) {
@@ -266,17 +312,8 @@ if (-not $cfg.defaults) {
                 elseif ($enumTable -and $enumTable.fields.$k -and $enumTable.fields.$k.values) {
                     # Closed set: reject values the widget cannot show, and accept the
                     # documented aliases (e.g. 原版 -> 录音室) instead of failing them.
-                    $vals = @($enumTable.fields.$k.values)
-                    $ali = $enumTable.fields.$k.aliases
-                    $hit = $false
-                    foreach ($v in $vals) { if ($v -eq $val) { $hit = $true } }
-                    if (-not $hit -and $ali) {
-                        foreach ($a in @($ali.PSObject.Properties)) {
-                            if ($a.Name -eq $val -or [string]$a.Value -eq $val) { $hit = $true }
-                        }
-                    }
-                    if ($hit) { Add-Row ("fill.$k") 'OK' $val }
-                    else { Add-Row ("fill.$k") 'ERROR' ("not in the closed set: " + ($vals -join ' / ')) }
+                    if (Test-EnumAllowed $enumTable.fields.$k $val) { Add-Row ("fill.$k") 'OK' $val }
+                    else { Add-Row ("fill.$k") 'ERROR' ("not in the closed set: " + (@($enumTable.fields.$k.values) -join ' / ')) }
                 }
                 else { Add-Row ("fill.$k") 'OK' $val }
             }
@@ -292,7 +329,19 @@ if (-not $cfg.defaults) {
     $mpMode = ''
     if ($cfg.fill -and $cfg.fill.member_package) { $mpMode = [string]$cfg.fill.member_package.mode }
     if (-not (Test-Text $mpMode)) { $mpMode = [string]$cfg.defaults.member_package }
-    if (-not (Test-Text $mpMode)) {
+    # AI works have no member-package block at all (incomeconfig renders 0 checkboxes,
+    # 2026-12-30), so the question is not asked for them and an empty answer is fine.
+    if ($cfg.defaults.ai_work -eq $true) {
+        if (-not (Test-Text $mpMode)) {
+            Add-Row 'fill.member_package' 'OK' 'n/a: AI works have no member-package block -- not asked, treated as unticked'
+        }
+        else {
+            Add-Row 'fill.member_package' 'OK' ("recorded (" + $mpMode + ") but has no effect on an AI work")
+        }
+        $mpMode = '__done__'
+    }
+    if ($mpMode -eq '__done__') { }
+    elseif (-not (Test-Text $mpMode)) {
         Add-Row 'fill.member_package' 'ERROR' 'not answered: ask it on its own before the first upload (1 ai / 2 on / 3 off) -- a pre-ticked box is not a decision'
     }
     elseif ($mpMode -match '^(?i)(ai)$') {
@@ -384,8 +433,15 @@ if (-not $cfg.defaults) {
         }
         foreach ($g in $genres) { Test-EnumValue 'genre' $g 'defaults.genre' }
     }
+    # The contract page shows a different card set for AI works (two cards) than for
+    # original non-AI songs (three cards), so the wording has to be checked against the
+    # set that belongs to this work.
     $uv = [string]$cfg.defaults.license
-    if ((Test-Text $uv) -and -not (Test-Placeholder $uv)) { Test-EnumValue 'license' $uv 'defaults.license' -SkipOk }
+    $licVals = $null
+    if ($cfg.defaults.ai_work -eq $true -and $enumTable -and $enumTable.fields.license -and $enumTable.fields.license.values_ai) {
+        $licVals = @($enumTable.fields.license.values_ai)
+    }
+    if ((Test-Text $uv) -and -not (Test-Placeholder $uv)) { Test-EnumValue 'license' $uv 'defaults.license' -SkipOk -ValuesOverride $licVals }
 
     $expLines = 0
     if ($cfg.defaults.expected_lyric_lines) { $expLines = [int]$cfg.defaults.expected_lyric_lines }
